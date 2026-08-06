@@ -137,6 +137,9 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ---------------- NOTIFICATIONS PANEL ---------------- */
   function renderNotifications() {
     const list = $('#notifList');
+    const dot = $('.notif-dot');
+    if (dot) dot.style.display = state.notifications.length > 0 ? 'block' : 'none';
+
     if (state.notifications.length === 0) {
       list.innerHTML = `<div style="padding:30px 10px;text-align:center;color:var(--muted);font-size:12.5px;">You're all caught up.</div>`;
       return;
