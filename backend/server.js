@@ -19,8 +19,8 @@ const PORT = process.env.PORT || 3000;
 /* ----------------------------------------------------------
    MIDDLEWARE
 ---------------------------------------------------------- */
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
 // Session (in-memory store — suitable for case study demos)
 app.use(session({

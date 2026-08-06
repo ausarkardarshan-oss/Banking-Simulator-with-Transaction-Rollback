@@ -95,6 +95,16 @@ router.put('/profile', (req, res) => {
   res.json(updated);
 });
 
+/* ---------- PUT /api/auth/avatar ---------- */
+router.put('/avatar', (req, res) => {
+  if (!req.session.userId) return res.status(401).json({ error: 'Not authenticated' });
+  const { avatar } = req.body;
+  
+  db.prepare('UPDATE users SET avatar=? WHERE id=?').run(avatar, req.session.userId);
+  const updated = db.prepare('SELECT id,name,username,email,mobile,avatar,created_at FROM users WHERE id=?').get(req.session.userId);
+  res.json(updated);
+});
+
 /* ---------- PUT /api/auth/password ---------- */
 router.put('/password', (req, res) => {
   if (!req.session.userId) return res.status(401).json({ error: 'Not authenticated' });

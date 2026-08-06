@@ -398,10 +398,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      state.currentUser.avatar = reader.result;
-      refreshProfileUI();
-      toast('success', 'Photo updated', 'Your new profile picture is saved.');
+    reader.onload = async () => {
+      try {
+        const updated = await API.put('/api/auth/avatar', { avatar: reader.result });
+        state.currentUser = updated;
+        refreshProfileUI();
+        toast('success', 'Photo updated', 'Your new profile picture is saved.');
+      } catch (err) {
+        toast('error', 'Update failed', err.message);
+      }
     };
     reader.readAsDataURL(file);
   });
