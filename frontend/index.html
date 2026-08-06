@@ -616,10 +616,10 @@
         </div>
         <div class="settings-row">
           <div><h4>Language</h4><p>Interface language.</p></div>
-          <select class="form-control filter-select">
-            <option>English</option>
-            <option>हिन्दी</option>
-            <option>मराठी</option>
+          <select class="form-control filter-select" id="langSelect">
+            <option value="en">English</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="mr">मराठी (Marathi)</option>
           </select>
         </div>
         <div class="settings-row">
@@ -648,6 +648,15 @@
 
 <!-- Scripts -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
-<script src="script.js"></script>
+  <!-- Google Translate for Multi-Language Support -->
+  <div id="google_translate_element" style="display:none;"></div>
+  <script type="text/javascript">
+    function googleTranslateElementInit() {
+      new google.translate.TranslateElement({pageLanguage: 'en', includedLanguages: 'en,hi,mr', layout: google.translate.TranslateElement.InlineLayout.SIMPLE}, 'google_translate_element');
+    }
+  </script>
+  <script type="text/javascript" src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+
+  <script src="script.js"></script>
 </body>
 </html>

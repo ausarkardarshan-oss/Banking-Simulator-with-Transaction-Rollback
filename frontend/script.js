@@ -1072,6 +1072,39 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
 
   /* ============================================================
+     LANGUAGE TRANSLATION
+  ============================================================ */
+  const langSelect = $('#langSelect');
+  if (langSelect) {
+    langSelect.addEventListener('change', (e) => {
+      const lang = e.target.value;
+      if (lang === 'en') {
+        document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`;
+        document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.${location.hostname};`;
+      } else {
+        document.cookie = `googtrans=/en/${lang}; path=/;`;
+      }
+      location.reload();
+    });
+
+    const match = document.cookie.match(/googtrans=\/en\/([a-z]{2})/);
+    if (match && match[1]) {
+      langSelect.value = match[1];
+    } else {
+      langSelect.value = 'en';
+    }
+  }
+
+  // Hide the google translate banner if it shows up
+  const style = document.createElement('style');
+  style.innerHTML = `
+    .skiptranslate iframe { display: none !important; }
+    body { top: 0 !important; }
+    .skiptranslate { display: none !important; }
+  `;
+  document.head.appendChild(style);
+
+  /* ============================================================
      BOOTSTRAP — check session and start the app
   ============================================================ */
   checkSession();
