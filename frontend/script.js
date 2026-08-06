@@ -125,8 +125,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Handle clicking the Vaultrix logo (acts as a dashboard refresh)
-  const brandLogo = $('.brand');
+  const brandLogo = $('.brand-mark');
   if (brandLogo) {
+    brandLogo.style.cursor = 'pointer';
     brandLogo.addEventListener('click', async (e) => {
       e.preventDefault();
       switchView('dashboard');
