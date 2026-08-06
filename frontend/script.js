@@ -124,20 +124,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Handle clicking the Vaultrix logo (acts as a dashboard refresh)
-  const brandLogo = $('.brand-mark');
-  if (brandLogo) {
+  // Handle clicking the Vaultrix logo (acts as a page refresh)
+  $$('.brand-mark').forEach(brandLogo => {
     brandLogo.style.cursor = 'pointer';
-    brandLogo.addEventListener('click', async (e) => {
-      e.preventDefault();
-      switchView('dashboard');
-      if (state.currentUser) {
-        $('#preloader').classList.remove('hide');
-        await loadAllData();
-        $('#preloader').classList.add('hide');
-      }
+    brandLogo.addEventListener('click', () => {
+      location.reload();
     });
-  }
+  });
 
   /* ---------------- SIDEBAR TOGGLE ---------------- */
   $('#sidebarToggle').addEventListener('click', () => {
