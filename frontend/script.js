@@ -124,6 +124,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Handle clicking the Vaultrix logo (acts as a dashboard refresh)
+  const brandLogo = $('.brand');
+  if (brandLogo) {
+    brandLogo.addEventListener('click', async (e) => {
+      e.preventDefault();
+      switchView('dashboard');
+      if (state.currentUser) {
+        $('#preloader').classList.remove('hide');
+        await loadAllData();
+        $('#preloader').classList.add('hide');
+      }
+    });
+  }
+
   /* ---------------- SIDEBAR TOGGLE ---------------- */
   $('#sidebarToggle').addEventListener('click', () => {
     if (window.innerWidth <= 768) {
