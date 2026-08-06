@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vaultrix — Banking Simulator with Transaction Rollback</title>
+<meta name="description" content="Vaultrix is a full-stack banking simulator featuring deposits, withdrawals, transfers, and ACID-compliant transaction rollback.">
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<!-- Font Awesome -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+<!-- Bootstrap 5 -->
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+
+<!-- Local styles -->
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="responsive.css">
+</head>
+<body>
+
+<!-- ============ LOADING SCREEN ============ -->
+<div id="preloader">
+  <div class="preloader-inner">
+    <div class="loader-ring"><i class="fa-solid fa-arrow-rotate-left"></i></div>
+    <p>Booting Vaultrix core…</p>
+  </div>
+</div>
+
+<!-- ============ AUTH SCREEN (Login / Register) ============ -->
+<div class="auth-screen" id="authScreen">
+  <div class="auth-side">
+    <div class="auth-side-inner">
+      <span class="brand-mark"><i class="fa-solid fa-arrow-rotate-left"></i></span>
+      <h1>Vaultrix</h1>
+      <p>Every transaction has an undo button. Deposits, withdrawals and transfers you can trust — and reverse, if something goes wrong.</p>
+      <div class="auth-side-decor"><i class="fa-solid fa-arrow-rotate-left"></i></div>
+    </div>
+  </div>
+
+  <div class="auth-form-wrap">
+    <div class="auth-card">
+      <div class="auth-tabs">
+        <button class="auth-tab active" id="tabLogin">Log in</button>
+        <button class="auth-tab" id="tabRegister">Create account</button>
+      </div>
+
+      <!-- LOGIN -->
+      <form id="loginForm" class="stack-form auth-form active" novalidate>
+        <p class="auth-error" id="loginError"></p>
+        <div class="field">
+          <label>Username or email</label>
+          <input type="text" class="form-control" id="loginId" placeholder="e.g. demo" required>
+          <span class="error-msg">Enter your username or email.</span>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" class="form-control" id="loginPassword" placeholder="••••••••" required minlength="6">
+          <span class="error-msg">Password must be at least 6 characters.</span>
+        </div>
+        <button type="submit" class="btn-action btn-save btn-wide" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Log in</button>
+        <p class="auth-hint">Demo account — <b>demo</b> / <b>demo123</b></p>
+      </form>
+
+      <!-- REGISTER -->
+      <form id="registerForm" class="stack-form auth-form" novalidate>
+        <p class="auth-error" id="registerError"></p>
+        <div class="field">
+          <label>Full name</label>
+          <input type="text" class="form-control" id="regName" placeholder="e.g. Rahul Mehta" required>
+          <span class="error-msg">Enter your full name.</span>
+        </div>
+        <div class="field">
+          <label>Username</label>
+          <input type="text" class="form-control" id="regUsername" placeholder="Choose a username" required minlength="4">
+          <span class="error-msg">Username must be at least 4 characters.</span>
+        </div>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" class="form-control" id="regEmail" placeholder="name@example.com" required>
+          <span class="error-msg">Enter a valid email address.</span>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" class="form-control" id="regPassword" placeholder="At least 6 characters" required minlength="6">
+          <span class="error-msg">Password must be at least 6 characters.</span>
+        </div>
+        <div class="field">
+          <label>Confirm password</label>
+          <input type="password" class="form-control" id="regConfirmPassword" placeholder="Re-enter password" required minlength="6">
+          <span class="error-msg" id="regConfirmError">Passwords must match.</span>
+        </div>
+        <button type="submit" class="btn-action btn-save btn-wide" id="registerBtn"><i class="fa-solid fa-user-plus"></i> Create account</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ APP ROOT (hidden until logged in) ============ -->
+<div id="appRoot" class="app-root">
+
+<!-- ============ TOP NAVBAR ============ -->
+<nav class="topnav" id="topnav">
+  <div class="topnav-left">
+    <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle sidebar">
+      <i class="fa-solid fa-bars"></i>
+    </button>
+    <div class="brand">
+      <span class="brand-mark"><i class="fa-solid fa-arrow-rotate-left"></i></span>
+      <span class="brand-text">Vaultrix</span>
+    </div>
+  </div>
+
+  <ul class="topnav-links" id="topnavLinks">
+    <li><a href="#" class="nav-link-item active" data-target="dashboard">Dashboard</a></li>
+    <li><a href="#" class="nav-link-item" data-target="accounts">Accounts</a></li>
+    <li><a href="#" class="nav-link-item" data-target="history">Transactions</a></li>
+    <li><a href="#" class="nav-link-item" data-target="rollback">Rollback</a></li>
+    <li><a href="#" class="nav-link-item" data-target="settings">Settings</a></li>
+  </ul>
+
+  <div class="topnav-right">
+    <button class="icon-btn" id="notifBtn" aria-label="Notifications">
+      <i class="fa-regular fa-bell"></i>
+      <span class="notif-dot"></span>
+    </button>
+    <div class="notif-panel" id="notifPanel">
+      <div class="notif-panel-head">
+        <span>Notifications</span>
+        <button id="notifClear">Clear</button>
+      </div>
+      <div class="notif-list" id="notifList"></div>
+    </div>
+
+    <button class="icon-btn" id="themeToggleTop" aria-label="Toggle dark mode">
+      <i class="fa-solid fa-moon"></i>
+    </button>
+
+    <div class="profile-chip" data-target="profile">
+      <img src="https://api.dicebear.com/7.x/notionists/svg?seed=Admin&backgroundColor=b6e3f4" alt="User avatar" id="chipAvatar">
+      <span class="profile-name" id="chipName">Aditi Rao</span>
+    </div>
+  </div>
+</nav>
+
+<div class="app-shell">
+
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar" id="sidebar">
+    <ul class="side-list">
+      <li><a href="#" class="side-link active" data-target="dashboard"><i class="fa-solid fa-house"></i><span>Dashboard</span></a></li>
+      <li><a href="#" class="side-link" data-target="customers"><i class="fa-solid fa-user"></i><span>Customers</span></a></li>
+      <li><a href="#" class="side-link" data-target="accounts"><i class="fa-solid fa-building-columns"></i><span>Accounts</span></a></li>
+      <li><a href="#" class="side-link" data-target="deposit"><i class="fa-solid fa-credit-card"></i><span>Deposit</span></a></li>
+      <li><a href="#" class="side-link" data-target="withdraw"><i class="fa-solid fa-sack-dollar"></i><span>Withdraw</span></a></li>
+      <li><a href="#" class="side-link" data-target="transfer"><i class="fa-solid fa-right-left"></i><span>Transfer Money</span></a></li>
+      <li><a href="#" class="side-link" data-target="rollback"><i class="fa-solid fa-arrow-rotate-left"></i><span>Rollback</span></a></li>
+      <li><a href="#" class="side-link" data-target="history"><i class="fa-solid fa-scroll"></i><span>History</span></a></li>
+      <li><a href="#" class="side-link" data-target="profile"><i class="fa-solid fa-id-badge"></i><span>Profile</span></a></li>
+      <li><a href="#" class="side-link" data-target="settings"><i class="fa-solid fa-gear"></i><span>Settings</span></a></li>
+    </ul>
+    <div class="side-logout">
+      <a href="#" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i><span>Logout</span></a>
+    </div>
+  </aside>
+
+  <!-- ============ MAIN CONTENT ============ -->
+  <main class="main-content">
+
+    <!-- ============ DASHBOARD ============ -->
+    <section class="view active" id="dashboard">
+
+      <div class="hero-panel">
+        <div class="hero-copy">
+          <p class="eyebrow">Ledger, protected by design</p>
+          <h1>Every transaction has an undo button.</h1>
+          <p class="hero-sub">Vaultrix simulates real banking flows — deposits, withdrawals, transfers — and keeps every one reversible until it's confirmed clean. Nothing corrupts the ledger, ever.</p>
+          <div class="hero-actions">
+            <button class="btn-glass-primary" data-target="transfer">Move money <i class="fa-solid fa-arrow-right"></i></button>
+            <button class="btn-glass-ghost" data-target="rollback">Open rollback log</button>
+          </div>
+        </div>
+
+        <div class="hero-card-wrap">
+          <div class="bank-card">
+            <div class="bank-card-top">
+              <span class="bank-card-chip"></span>
+              <div class="bank-card-top-right">
+                <span class="bank-card-brand">Vaultrix</span>
+                <i class="fa-solid fa-wifi bank-card-wave"></i>
+              </div>
+            </div>
+            <div class="bank-card-number" id="cardNumber">4110&nbsp;&nbsp;2290&nbsp;&nbsp;0071&nbsp;&nbsp;3348</div>
+            <div class="bank-card-bottom">
+              <div>
+                <span class="bank-card-label">Card holder</span>
+                <span class="bank-card-value" id="cardHolderName">Aditi Rao</span>
+              </div>
+              <div style="text-align:right;">
+                <span class="bank-card-label">Balance</span>
+                <span class="bank-card-value" id="cardBalance">₹0</span>
+              </div>
+            </div>
+          </div>
+          <div class="rollback-ring-decor"><i class="fa-solid fa-arrow-rotate-left"></i></div>
+        </div>
+      </div>
+
+      <div class="stat-grid" id="statGrid">
+        <div class="stat-card">
+          <div class="stat-icon icon-blue"><i class="fa-solid fa-users"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statCustomers" data-count="0">0</span><span class="stat-label">Total Customers</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-purple"><i class="fa-solid fa-building-columns"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statAccounts" data-count="0">0</span><span class="stat-label">Total Accounts</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-blue"><i class="fa-solid fa-sack-dollar"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statBalance" data-count="0" data-prefix="₹">0</span><span class="stat-label">Total Balance</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-purple"><i class="fa-solid fa-right-left"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statTransactions" data-count="0">0</span><span class="stat-label">Total Transactions</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-green"><i class="fa-solid fa-circle-check"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statSuccess" data-count="0">0</span><span class="stat-label">Successful</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-red"><i class="fa-solid fa-circle-xmark"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statFailed" data-count="0">0</span><span class="stat-label">Failed</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-purple"><i class="fa-solid fa-arrow-rotate-left"></i></div>
+          <div class="stat-info"><span class="stat-num" id="statRollback" data-count="0">0</span><span class="stat-label">Rollback Count</span></div>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <button class="quick-action-btn" data-target="deposit"><span class="stat-icon icon-green"><i class="fa-solid fa-arrow-down"></i></span> Deposit</button>
+        <button class="quick-action-btn" data-target="withdraw"><span class="stat-icon icon-red"><i class="fa-solid fa-arrow-up"></i></span> Withdraw</button>
+        <button class="quick-action-btn" data-target="transfer"><span class="stat-icon icon-blue"><i class="fa-solid fa-right-left"></i></span> Transfer</button>
+        <button class="quick-action-btn" data-target="profile"><span class="stat-icon icon-purple"><i class="fa-solid fa-id-badge"></i></span> Profile</button>
+      </div>
+
+      <div class="glass-card recent-activity">
+        <div class="glass-card-head">
+          <h3>Recent transactions</h3>
+          <button class="link-btn" data-target="history">View all <i class="fa-solid fa-arrow-right"></i></button>
+        </div>
+        <div id="recentActivityList" class="activity-list"></div>
+      </div>
+    </section>
+
+    <!-- ============ CUSTOMERS ============ -->
+    <section class="view" id="customers">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-user"></i> Customer Management</h2>
+        <p>Add, update, and search customer records.</p>
+      </div>
+
+      <div class="glass-card form-card">
+        <form id="customerForm" class="grid-form" novalidate>
+          <div class="field">
+            <label>Customer ID</label>
+            <input type="text" class="form-control" id="custId" placeholder="Auto-generated" readonly>
+          </div>
+          <div class="field">
+            <label>Full name</label>
+            <input type="text" class="form-control" id="custName" placeholder="e.g. Rahul Mehta" required>
+            <span class="error-msg">Enter the customer's full name.</span>
+          </div>
+          <div class="field">
+            <label>Phone</label>
+            <input type="tel" class="form-control" id="custPhone" placeholder="10-digit mobile number" required pattern="[0-9]{10}">
+            <span class="error-msg">Enter a valid 10-digit phone number.</span>
+          </div>
+          <div class="field">
+            <label>Email</label>
+            <input type="email" class="form-control" id="custEmail" placeholder="name@example.com" required>
+            <span class="error-msg">Enter a valid email address.</span>
+          </div>
+          <div class="field field-wide">
+            <label>Address</label>
+            <input type="text" class="form-control" id="custAddress" placeholder="Street, city, state" required>
+            <span class="error-msg">Address is required.</span>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn-action btn-save"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+            <button type="button" class="btn-action btn-update" id="custUpdateBtn"><i class="fa-solid fa-pen"></i> Update</button>
+            <button type="button" class="btn-action btn-delete" id="custDeleteBtn"><i class="fa-solid fa-trash"></i> Delete</button>
+            <button type="reset" class="btn-action btn-reset"><i class="fa-solid fa-rotate"></i> Reset</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="glass-card table-card">
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="customerSearch" placeholder="Search customers…"></div>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="customerTable">
+            <thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Email</th><th>Address</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ ACCOUNTS ============ -->
+    <section class="view" id="accounts">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-building-columns"></i> Accounts</h2>
+        <p>Create and manage customer accounts.</p>
+      </div>
+
+      <div class="glass-card form-card">
+        <form id="accountForm" class="grid-form" novalidate>
+          <div class="field">
+            <label>Account number</label>
+            <input type="text" class="form-control" id="accNumber" placeholder="Auto-generated" readonly>
+          </div>
+          <div class="field">
+            <label>Customer</label>
+            <select class="form-control" id="accCustomer" required>
+              <option value="">Select customer</option>
+            </select>
+            <span class="error-msg">Select a customer.</span>
+          </div>
+          <div class="field">
+            <label>Account type</label>
+            <select class="form-control" id="accType" required>
+              <option value="">Select type</option>
+              <option>Savings</option>
+              <option>Current</option>
+              <option>Fixed Deposit</option>
+            </select>
+            <span class="error-msg">Select an account type.</span>
+          </div>
+          <div class="field">
+            <label>Opening balance</label>
+            <input type="number" class="form-control" id="accBalance" placeholder="₹ 0.00" min="0" required>
+            <span class="error-msg">Enter an opening balance.</span>
+          </div>
+          <div class="field">
+            <label>Status</label>
+            <select class="form-control" id="accStatus">
+              <option>Active</option>
+              <option>Frozen</option>
+              <option>Closed</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn-action btn-save"><i class="fa-solid fa-plus"></i> Create</button>
+            <button type="button" class="btn-action btn-update" id="accUpdateBtn"><i class="fa-solid fa-pen"></i> Update</button>
+            <button type="button" class="btn-action btn-delete" id="accDeleteBtn"><i class="fa-solid fa-trash"></i> Delete</button>
+            <button type="reset" class="btn-action btn-reset"><i class="fa-solid fa-rotate"></i> Reset</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="glass-card table-card">
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="accountSearch" placeholder="Search accounts…"></div>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="accountTable">
+            <thead><tr><th>Account No.</th><th>Customer</th><th>Type</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ DEPOSIT ============ -->
+    <section class="view" id="deposit">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-credit-card"></i> Deposit</h2>
+        <p>Credit funds into an account.</p>
+      </div>
+      <div class="glass-card action-card">
+        <form id="depositForm" class="stack-form" novalidate>
+          <div class="field">
+            <label>Account number</label>
+            <select class="form-control" id="depAccount" required><option value="">Select account</option></select>
+            <span class="error-msg">Select an account.</span>
+          </div>
+          <div class="field">
+            <label>Amount</label>
+            <div class="amount-input"><span>₹</span><input type="number" class="form-control" id="depAmount" placeholder="0.00" min="1" required></div>
+            <span class="error-msg">Enter a valid amount.</span>
+          </div>
+          <button type="submit" class="btn-action btn-save btn-wide" id="depositBtn"><i class="fa-solid fa-arrow-down"></i> Deposit funds</button>
+        </form>
+        <div class="success-burst" id="depositBurst"><i class="fa-solid fa-check"></i></div>
+      </div>
+    </section>
+
+    <!-- ============ WITHDRAW ============ -->
+    <section class="view" id="withdraw">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-sack-dollar"></i> Withdraw</h2>
+        <p>Debit funds from an account.</p>
+      </div>
+      <div class="glass-card action-card">
+        <form id="withdrawForm" class="stack-form" novalidate>
+          <div class="field">
+            <label>Account number</label>
+            <select class="form-control" id="wdAccount" required><option value="">Select account</option></select>
+            <span class="error-msg">Select an account.</span>
+          </div>
+          <div class="field">
+            <label>Amount</label>
+            <div class="amount-input"><span>₹</span><input type="number" class="form-control" id="wdAmount" placeholder="0.00" min="1" required></div>
+            <span class="error-msg" id="wdError">Enter a valid amount.</span>
+          </div>
+          <button type="submit" class="btn-action btn-delete btn-wide" id="withdrawBtn"><i class="fa-solid fa-arrow-up"></i> Withdraw funds</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ============ TRANSFER ============ -->
+    <section class="view" id="transfer">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-right-left"></i> Transfer Money</h2>
+        <p>Move funds between two accounts instantly.</p>
+      </div>
+      <div class="glass-card action-card">
+        <form id="transferForm" class="stack-form" novalidate>
+          <div class="field">
+            <label>From account</label>
+            <select class="form-control" id="fromAccount" required><option value="">Select account</option></select>
+            <span class="error-msg">Select a source account.</span>
+          </div>
+          <div class="transfer-arrow"><i class="fa-solid fa-arrow-down"></i></div>
+          <div class="field">
+            <label>To account</label>
+            <select class="form-control" id="toAccount" required><option value="">Select account</option></select>
+            <span class="error-msg" id="transferError">Select a valid destination account.</span>
+          </div>
+          <div class="field">
+            <label>Amount</label>
+            <div class="amount-input"><span>₹</span><input type="number" class="form-control" id="transferAmount" placeholder="0.00" min="1" required></div>
+            <span class="error-msg" id="transferAmountError">Enter a valid amount.</span>
+          </div>
+          <button type="submit" class="btn-action btn-update btn-wide" id="transferBtn"><i class="fa-solid fa-paper-plane"></i> Transfer now</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ============ ROLLBACK ============ -->
+    <section class="view" id="rollback">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-arrow-rotate-left"></i> Transaction Rollback</h2>
+        <p>Reverse a failed or unwanted transaction and restore prior balances.</p>
+      </div>
+      <div class="glass-card table-card rollback-card">
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="rollbackSearch" placeholder="Search transaction ID…"></div>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="rollbackTable">
+            <thead><tr><th>Txn ID</th><th>Type</th><th>Amount</th><th>Status</th><th>Time</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Rollback confirm modal -->
+    <div class="modal-overlay" id="rollbackModal">
+      <div class="modal-box">
+        <div class="modal-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+        <h3>Roll back this transaction?</h3>
+        <p id="rollbackModalText">This will reverse transaction <strong>TXN-0000</strong> and restore the previous balances.</p>
+        <div class="modal-actions">
+          <button class="btn-action btn-reset" id="rollbackCancel">Cancel</button>
+          <button class="btn-action btn-delete" id="rollbackConfirm"><i class="fa-solid fa-arrow-rotate-left"></i> Roll back</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ HISTORY ============ -->
+    <section class="view" id="history">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-scroll"></i> Transaction History</h2>
+        <p>Full ledger of every transaction, searchable and filterable.</p>
+      </div>
+      <div class="glass-card table-card">
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="historySearch" placeholder="Search by ID, account…"></div>
+          <select class="form-control filter-select" id="historyFilter">
+            <option value="all">All types</option>
+            <option value="Deposit">Deposit</option>
+            <option value="Withdraw">Withdraw</option>
+            <option value="Transfer">Transfer</option>
+          </select>
+          <select class="form-control filter-select" id="historySort">
+            <option value="desc">Newest first</option>
+            <option value="asc">Oldest first</option>
+            <option value="amount_desc">Amount: high to low</option>
+            <option value="amount_asc">Amount: low to high</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="historyTable">
+            <thead><tr><th>Txn ID</th><th>Date</th><th>From</th><th>To</th><th>Type</th><th>Amount</th><th>Status</th><th>Rollback</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pagination" id="historyPagination"></div>
+      </div>
+    </section>
+
+    <!-- ============ PROFILE ============ -->
+    <section class="view" id="profile">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-id-badge"></i> Profile</h2>
+        <p>Manage your personal details and account security.</p>
+      </div>
+
+      <div class="profile-grid">
+        <div class="glass-card profile-card">
+          <div class="avatar-upload-wrap">
+            <img src="https://api.dicebear.com/7.x/notionists/svg?seed=Admin&backgroundColor=b6e3f4" alt="User avatar" class="profile-avatar" id="profileAvatarImg">
+            <label for="avatarInput" class="avatar-edit-btn"><i class="fa-solid fa-camera"></i></label>
+            <input type="file" id="avatarInput" accept="image/*" hidden>
+          </div>
+          <h3 id="profileNameDisplay">Aditi Rao</h3>
+          <p class="profile-role" id="profileUsernameDisplay">@aditi.rao</p>
+          <ul class="profile-meta">
+            <li><i class="fa-solid fa-envelope"></i> <span id="profileEmailDisplay">aditi.rao@vaultrix.dev</span></li>
+            <li><i class="fa-solid fa-phone"></i> <span id="profilePhoneDisplay">Not provided</span></li>
+            <li><i class="fa-solid fa-calendar"></i> Member since <span id="profileCreatedDisplay">—</span></li>
+          </ul>
+          <button class="btn-action btn-update btn-wide" id="openChangePassword"><i class="fa-solid fa-lock"></i> Change password</button>
+        </div>
+
+        <div class="glass-card">
+          <div class="glass-card-head"><h3>Edit profile</h3></div>
+          <form id="profileForm" class="grid-form" novalidate>
+            <div class="field">
+              <label>Full name</label>
+              <input type="text" class="form-control" id="editName" required>
+              <span class="error-msg">Enter your full name.</span>
+            </div>
+            <div class="field">
+              <label>Username</label>
+              <input type="text" class="form-control" id="editUsername" required minlength="4">
+              <span class="error-msg">Username must be at least 4 characters.</span>
+            </div>
+            <div class="field">
+              <label>Email</label>
+              <input type="email" class="form-control" id="editEmail" required>
+              <span class="error-msg">Enter a valid email address.</span>
+            </div>
+            <div class="field">
+              <label>Mobile number</label>
+              <input type="tel" class="form-control" id="editMobile" placeholder="10-digit mobile number" pattern="[0-9]{10}">
+              <span class="error-msg">Enter a valid 10-digit number.</span>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-action btn-save"><i class="fa-solid fa-floppy-disk"></i> Save changes</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- Change password modal -->
+    <div class="modal-overlay" id="passwordModal">
+      <div class="modal-box">
+        <div class="modal-icon"><i class="fa-solid fa-lock"></i></div>
+        <h3>Change password</h3>
+        <form id="passwordForm" class="stack-form" novalidate style="text-align:left;">
+          <p class="auth-error" id="passwordError"></p>
+          <div class="field">
+            <label>Current password</label>
+            <input type="password" class="form-control" id="currentPassword" required>
+            <span class="error-msg">Enter your current password.</span>
+          </div>
+          <div class="field">
+            <label>New password</label>
+            <input type="password" class="form-control" id="newPassword" required minlength="6">
+            <span class="error-msg">At least 6 characters.</span>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-action btn-reset" id="passwordCancel">Cancel</button>
+            <button type="submit" class="btn-action btn-save"><i class="fa-solid fa-check"></i> Update</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ============ SETTINGS ============ -->
+    <section class="view" id="settings">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-gear"></i> Settings</h2>
+      </div>
+      <div class="glass-card settings-card">
+        <div class="settings-row">
+          <div><h4>Dark mode</h4><p>Switch the whole dashboard to a low-light palette.</p></div>
+          <label class="switch"><input type="checkbox" id="darkModeSwitch"><span class="slider"></span></label>
+        </div>
+        <div class="settings-row">
+          <div><h4>Theme accent</h4><p>Pick the accent used across buttons and highlights.</p></div>
+          <div class="theme-dots">
+            <button class="theme-dot" style="--c:#6D5EF5" data-theme="purple"></button>
+            <button class="theme-dot" style="--c:#2563EB" data-theme="blue"></button>
+            <button class="theme-dot" style="--c:#0EA5A0" data-theme="teal"></button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div><h4>Language</h4><p>Interface language.</p></div>
+          <select class="form-control filter-select">
+            <option>English</option>
+            <option>हिन्दी</option>
+            <option>मराठी</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <div><h4>Notifications</h4><p>Get alerted on rollbacks and failed transactions.</p></div>
+          <label class="switch"><input type="checkbox" checked><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FOOTER ============ -->
+    <footer class="app-footer">
+      <div>© 2026 Vaultrix — Banking Simulator with Transaction Rollback</div>
+      <div class="footer-links">
+        <span>v2.0.0</span>
+        <a href="#"><i class="fa-brands fa-github"></i></a>
+        <a href="#"><i class="fa-brands fa-linkedin"></i></a>
+      </div>
+    </footer>
+
+  </main>
+</div>
+</div><!-- /#appRoot -->
+
+<!-- Toast container -->
+<div class="toast-stack" id="toastStack"></div>
+
+<!-- Scripts -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
