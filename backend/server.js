@@ -1,8 +1,8 @@
 /* ==========================================================
    VAULTRIX — Express Server Entry Point
    Serves the frontend as static files and mounts all REST routes.
-   Run: node server.js
-   Default: http://localhost:3000
+   Local run: node server.js  (http://localhost:3000)
+   Vercel:    exported via api/index.js
 ========================================================== */
 
 const express = require('express');
@@ -10,11 +10,15 @@ const session = require('express-session');
 const cors    = require('cors');
 const path    = require('path');
 
-// Initialize DB (creates tables + seeds on first run)
-require('./database/db');
+const db                 = require('./database/db');
+const asyncHandler       = require('./middleware/asyncHandler');
+const { requireAuth }    = require('./middleware/auth');
+const SQLiteSessionStore = require('./middleware/sessionStore');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+
+app.set('trust proxy', 1);
 
 /* ----------------------------------------------------------
    MIDDLEWARE
@@ -22,12 +26,24 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
-// Session (in-memory store — suitable for case study demos)
+// Wait for DB schema/migration initialization before handling API calls
+app.use('/api', asyncHandler(async (req, res, next) => {
+  await db.ready;
+  next();
+}));
+
+// Persistent Turso / SQLite-backed session store
 app.use(session({
-  secret: 'vaultrix-secret-key-2026',
+  store: new SQLiteSessionStore(db),
+  secret: process.env.SESSION_SECRET || 'vaultrix-secret-key-2026',
   resave: false,
   saveUninitialized: false,
-  cookie: { maxAge: 24 * 60 * 60 * 1000 } // 24 hours
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: Boolean(process.env.VERCEL),
+    maxAge: 24 * 60 * 60 * 1000 // 24 hours
+  }
 }));
 
 // CORS (allows same-origin and local dev)
@@ -40,30 +56,54 @@ app.use('/api/auth',         require('./routes/auth'));
 app.use('/api/customers',    require('./routes/customers'));
 app.use('/api/accounts',     require('./routes/accounts'));
 app.use('/api/transactions', require('./routes/transactions'));
+app.use('/api/admin',        require('./routes/admin'));
 
-// Live dynamic stats endpoint
-app.get('/api/stats', (req, res) => {
-  const db = require('./database/db');
-  const totalCustomers = db.prepare('SELECT COUNT(*) as c FROM customers').get().c;
-  const totalAccounts  = db.prepare('SELECT COUNT(*) as c FROM accounts').get().c;
-  const totalBalance   = db.prepare('SELECT COALESCE(SUM(balance), 0) as s FROM accounts').get().s;
-  const totalTxns      = db.prepare('SELECT COUNT(*) as c FROM transactions').get().c;
-  const successTxns    = db.prepare("SELECT COUNT(*) as c FROM transactions WHERE status='Success'").get().c;
-  const failedTxns     = db.prepare("SELECT COUNT(*) as c FROM transactions WHERE status='Failed'").get().c;
-  const rollbackTxns   = db.prepare("SELECT COUNT(*) as c FROM transactions WHERE status='Rolled Back'").get().c;
-  const primaryAccount = db.prepare("SELECT * FROM accounts ORDER BY balance DESC LIMIT 1").get();
-
-  res.json({
+// Live dynamic stats endpoint (tenant-scoped)
+app.get('/api/stats', requireAuth, asyncHandler(async (req, res) => {
+  const userId = req.session.userId;
+  const [
     totalCustomers,
     totalAccounts,
     totalBalance,
-    totalTransactions: totalTxns,
-    successfulTransactions: successTxns,
-    failedTransactions: failedTxns,
-    rollbackCount: rollbackTxns,
-    primaryAccount: primaryAccount || null
+    totalTxns,
+    successTxns,
+    failedTxns,
+    rollbackTxns,
+    primaryAccount,
+  ] = await Promise.all([
+    db.get('SELECT COUNT(*) AS c FROM customers WHERE user_id=?', [userId]),
+    db.get('SELECT COUNT(*) AS c FROM accounts WHERE user_id=?', [userId]),
+    db.get('SELECT COALESCE(SUM(balance), 0) AS s FROM accounts WHERE user_id=?', [userId]),
+    db.get('SELECT COUNT(*) AS c FROM transactions WHERE user_id=?', [userId]),
+    db.get("SELECT COUNT(*) AS c FROM transactions WHERE user_id=? AND status='Success'", [userId]),
+    db.get("SELECT COUNT(*) AS c FROM transactions WHERE user_id=? AND status='Failed'", [userId]),
+    db.get("SELECT COUNT(*) AS c FROM transactions WHERE user_id=? AND status='Rolled Back'", [userId]),
+    db.get('SELECT * FROM accounts WHERE user_id=? ORDER BY balance DESC LIMIT 1', [userId]),
+  ]);
+
+  res.json({
+    totalCustomers:         Number(totalCustomers?.c || 0),
+    totalAccounts:          Number(totalAccounts?.c || 0),
+    totalBalance:           Number(totalBalance?.s || 0),
+    totalTransactions:      Number(totalTxns?.c || 0),
+    successfulTransactions: Number(successTxns?.c || 0),
+    failedTransactions:     Number(failedTxns?.c || 0),
+    rollbackCount:          Number(rollbackTxns?.c || 0),
+    primaryAccount:         primaryAccount || null
   });
-});
+}));
+
+// Tenant-scoped audit logs endpoint
+app.get('/api/audit-logs', requireAuth, asyncHandler(async (req, res) => {
+  const rows = await db.all(`
+    SELECT id, user_id, actor_name, action, target, details, created_at
+    FROM audit_logs
+    WHERE user_id=?
+    ORDER BY id DESC
+    LIMIT 200
+  `, [req.session.userId]);
+  res.json(rows);
+}));
 
 /* ----------------------------------------------------------
    SERVE FRONTEND (static files from /frontend)
@@ -85,11 +125,21 @@ app.use((err, req, res, next) => {
 });
 
 /* ----------------------------------------------------------
-   START
+   START (local server only; Vercel imports the exported app)
 ---------------------------------------------------------- */
-app.listen(PORT, () => {
-  console.log(`\n🏦  Vaultrix is running at http://localhost:${PORT}`);
-  console.log(`    Frontend : http://localhost:${PORT}`);
-  console.log(`    API base : http://localhost:${PORT}/api`);
-  console.log(`    Demo creds: demo / demo123\n`);
-});
+if (require.main === module) {
+  db.ready
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`\n🏦  Vaultrix is running at http://localhost:${PORT}`);
+        console.log(`    Frontend : http://localhost:${PORT}`);
+        console.log(`    API base : http://localhost:${PORT}/api\n`);
+      });
+    })
+    .catch(err => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
+}
+
+module.exports = app;

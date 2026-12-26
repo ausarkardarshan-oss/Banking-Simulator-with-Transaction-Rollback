@@ -1,124 +1,233 @@
 /* ==========================================================
-   VAULTRIX — Database Layer
-   Uses better-sqlite3 (synchronous SQLite driver).
-   On first run: creates all tables and seeds demo data.
+   VAULTRIX — Database Layer (Turso / libSQL)
+   Uses @libsql/client:
+   - On Vercel / production: connects via TURSO_DATABASE_URL + TURSO_AUTH_TOKEN
+   - Locally (when env unset): uses file:backend/database/vaultrix.db
+   On first run: creates all tables, indexes, and upgrades columns.
 ========================================================== */
 
-const Database = require('better-sqlite3');
-const bcrypt   = require('bcryptjs');
-const path     = require('path');
+const path = require('path');
 
-const DB_PATH = path.join(__dirname, 'vaultrix.db');
-const db = new Database(DB_PATH);
+const rawUrl   = process.env.TURSO_DATABASE_URL;
+const isRemote = Boolean(rawUrl && !rawUrl.startsWith('file:'));
 
-// Enable WAL mode for better concurrent read performance
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-
-/* ----------------------------------------------------------
-   SCHEMA — create tables if they don't exist
----------------------------------------------------------- */
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    username    TEXT UNIQUE NOT NULL,
-    email       TEXT UNIQUE NOT NULL,
-    mobile      TEXT DEFAULT '',
-    password_hash TEXT NOT NULL,
-    avatar      TEXT DEFAULT '',
-    created_at  TEXT DEFAULT (datetime('now','localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS customers (
-    id         TEXT PRIMARY KEY,
-    name       TEXT NOT NULL,
-    phone      TEXT NOT NULL,
-    email      TEXT NOT NULL,
-    address    TEXT NOT NULL,
-    created_at TEXT DEFAULT (datetime('now','localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS accounts (
-    id            TEXT PRIMARY KEY,
-    customer_id   TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-    customer_name TEXT NOT NULL,
-    type          TEXT NOT NULL,
-    balance       REAL NOT NULL DEFAULT 0,
-    status        TEXT NOT NULL DEFAULT 'Active',
-    created_at    TEXT DEFAULT (datetime('now','localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS transactions (
-    id              TEXT PRIMARY KEY,
-    type            TEXT NOT NULL,
-    amount          REAL NOT NULL,
-    from_account    TEXT DEFAULT '—',
-    to_account      TEXT DEFAULT '—',
-    status          TEXT NOT NULL,
-    rollback_status TEXT NOT NULL DEFAULT 'N/A',
-    created_at      TEXT DEFAULT (datetime('now','localtime'))
-  );
-`);
-
-/* ----------------------------------------------------------
-   SEED — only runs when tables are empty
----------------------------------------------------------- */
-function seedIfEmpty() {
-  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
-  if (userCount > 0) return; // already seeded
-
-  console.log('🌱  Seeding demo data…');
-
-  const hash = bcrypt.hashSync('demo123', 10);
-
-  // Demo user
-  db.prepare(`INSERT INTO users (id,name,username,email,mobile,password_hash,avatar) VALUES (?,?,?,?,?,?,?)`)
-    .run(
-      'USR-0001', 'Aditi Rao', 'demo', 'demo@vaultrix.dev', '9876543210', hash,
-      'https://api.dicebear.com/7.x/notionists/svg?seed=Admin&backgroundColor=b6e3f4'
-    );
-
-  // Demo customers
-  const customers = [
-    { id: 'CUS-1001', name: 'Rahul Mehta',      phone: '9812345678', email: 'rahul.mehta@mail.com',      address: '42, Pune' },
-    { id: 'CUS-1002', name: 'Sneha Kulkarni',   phone: '9823456789', email: 'sneha.kulkarni@mail.com',   address: '17, Mumbai' },
-    { id: 'CUS-1003', name: 'Aditya Sharma',    phone: '9834567890', email: 'aditya.sharma@mail.com',    address: '89, Bengaluru' },
-    { id: 'CUS-1004', name: 'Priya Nair',        phone: '9845678901', email: 'priya.nair@mail.com',       address: '5, Delhi' },
-  ];
-  const insertCust = db.prepare('INSERT INTO customers (id,name,phone,email,address) VALUES (?,?,?,?,?)');
-  customers.forEach(c => insertCust.run(c.id, c.name, c.phone, c.email, c.address));
-
-  // One account per customer
-  const accounts = [
-    { id: 'AC200001', customer_id: 'CUS-1001', customer_name: 'Rahul Mehta',    type: 'Savings',       balance: 184500, status: 'Active' },
-    { id: 'AC200002', customer_id: 'CUS-1002', customer_name: 'Sneha Kulkarni', type: 'Current',       balance: 237800, status: 'Active' },
-    { id: 'AC200003', customer_id: 'CUS-1003', customer_name: 'Aditya Sharma',  type: 'Fixed Deposit', balance: 500000, status: 'Active' },
-    { id: 'AC200004', customer_id: 'CUS-1004', customer_name: 'Priya Nair',     type: 'Savings',       balance: 92300,  status: 'Active' },
-  ];
-  const insertAcc = db.prepare('INSERT INTO accounts (id,customer_id,customer_name,type,balance,status) VALUES (?,?,?,?,?,?)');
-  accounts.forEach(a => insertAcc.run(a.id, a.customer_id, a.customer_name, a.type, a.balance, a.status));
-
-  // Sample transactions
-  const txns = [
-    { id: 'TXN-9000', type: 'Deposit',  amount: 15000, from: '—',        to: 'AC200001', status: 'Success',     rb: 'Eligible' },
-    { id: 'TXN-9001', type: 'Withdraw', amount: 5200,  from: 'AC200002', to: '—',        status: 'Success',     rb: 'Eligible' },
-    { id: 'TXN-9002', type: 'Transfer', amount: 10000, from: 'AC200001', to: 'AC200003', status: 'Success',     rb: 'Eligible' },
-    { id: 'TXN-9003', type: 'Deposit',  amount: 8000,  from: '—',        to: 'AC200004', status: 'Success',     rb: 'Eligible' },
-    { id: 'TXN-9004', type: 'Withdraw', amount: 100000,from: 'AC200003', to: '—',        status: 'Failed',      rb: 'N/A'      },
-    { id: 'TXN-9005', type: 'Transfer', amount: 3000,  from: 'AC200002', to: 'AC200004', status: 'Success',     rb: 'Eligible' },
-    { id: 'TXN-9006', type: 'Deposit',  amount: 22000, from: '—',        to: 'AC200002', status: 'Rolled Back', rb: 'Rolled Back' },
-    { id: 'TXN-9007', type: 'Withdraw', amount: 4500,  from: 'AC200001', to: '—',        status: 'Success',     rb: 'Eligible' },
-  ];
-  const insertTxn = db.prepare(`
-    INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status,created_at)
-    VALUES (?,?,?,?,?,?,?,datetime('now','localtime',? || ' days'))
-  `);
-  txns.forEach((t, i) => insertTxn.run(t.id, t.type, t.amount, t.from, t.to, t.status, t.rb, `-${i}`));
-
-  console.log('✅  Seed complete. Demo login → username: demo | password: demo123');
+if (process.env.VERCEL && !isRemote) {
+  throw new Error('TURSO_DATABASE_URL must be set to a remote Turso libsql:// or https:// URL on Vercel.');
 }
 
-seedIfEmpty();
+const { createClient } = isRemote
+  ? require('@libsql/client/web')
+  : require('@libsql/client');
 
-module.exports = db;
+const localDbPath = path.join(__dirname, 'vaultrix.db').replace(/\\/g, '/');
+const dbUrl       = rawUrl || `file:${localDbPath}`;
+
+const client = createClient({
+  url: dbUrl,
+  authToken: process.env.TURSO_AUTH_TOKEN || undefined,
+  ...(isRemote ? {} : { timeout: 5000 }),
+});
+
+/**
+ * Execute a query and return the first row or null.
+ */
+async function get(sql, args = []) {
+  const rs = await client.execute({ sql, args });
+  return rs.rows[0] || null;
+}
+
+/**
+ * Execute a query and return all matching rows.
+ */
+async function all(sql, args = []) {
+  const rs = await client.execute({ sql, args });
+  return rs.rows;
+}
+
+/**
+ * Execute a write or DDL statement.
+ */
+async function run(sql, args = []) {
+  return client.execute({ sql, args });
+}
+
+/**
+ * Run an interactive ACID write transaction with automatic rollback on error.
+ */
+async function transaction(fn) {
+  const tx = await client.transaction('write');
+  const txApi = {
+    get: async (sql, args = []) => (await tx.execute({ sql, args })).rows[0] || null,
+    all: async (sql, args = []) => (await tx.execute({ sql, args })).rows,
+    run: async (sql, args = []) => tx.execute({ sql, args }),
+  };
+  try {
+    const result = await fn(txApi);
+    await tx.commit();
+    return result;
+  } catch (err) {
+    try { await tx.rollback(); } catch { /* ignore rollback error */ }
+    throw err;
+  } finally {
+    tx.close();
+  }
+}
+
+/**
+ * Ensure expected columns exist when upgrading an older SQLite/libSQL database.
+ */
+async function ensureColumn(table, column, definition) {
+  const cols = await all(`PRAGMA table_info(${table})`);
+  if (!cols.some(c => c.name === column)) {
+    await run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+/**
+ * Initialize schema, indexes, column upgrades, and initial Super Admin promotion.
+ */
+async function initDb() {
+  if (!isRemote) {
+    await run('PRAGMA journal_mode = WAL');
+  }
+  await run('PRAGMA foreign_keys = ON');
+
+  await client.executeMultiple(`
+    CREATE TABLE IF NOT EXISTS users (
+      id            TEXT PRIMARY KEY,
+      name          TEXT NOT NULL,
+      username      TEXT UNIQUE NOT NULL,
+      email         TEXT UNIQUE NOT NULL,
+      mobile        TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      avatar        TEXT DEFAULT '',
+      role          TEXT NOT NULL DEFAULT 'user',
+      status        TEXT NOT NULL DEFAULT 'Active',
+      created_at    TEXT DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS customers (
+      id         TEXT PRIMARY KEY,
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name       TEXT NOT NULL,
+      phone      TEXT NOT NULL,
+      email      TEXT NOT NULL,
+      address    TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS accounts (
+      id            TEXT PRIMARY KEY,
+      user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      customer_id   TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      customer_name TEXT NOT NULL,
+      type          TEXT NOT NULL,
+      balance       REAL NOT NULL DEFAULT 0,
+      status        TEXT NOT NULL DEFAULT 'Active',
+      created_at    TEXT DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS transactions (
+      id              TEXT PRIMARY KEY,
+      user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type            TEXT NOT NULL,
+      amount          REAL NOT NULL,
+      from_account    TEXT DEFAULT '—',
+      to_account      TEXT DEFAULT '—',
+      status          TEXT NOT NULL,
+      rollback_status TEXT NOT NULL DEFAULT 'N/A',
+      created_at      TEXT DEFAULT (datetime('now','localtime'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      sid        TEXT PRIMARY KEY,
+      sess       TEXT NOT NULL,
+      expired_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    TEXT REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT 'System',
+      action     TEXT NOT NULL,
+      target     TEXT DEFAULT '—',
+      details    TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
+  `);
+
+  await ensureColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
+  await ensureColumn('users', 'status', "TEXT NOT NULL DEFAULT 'Active'");
+  for (const t of ['customers', 'accounts', 'transactions']) {
+    await ensureColumn(t, 'user_id', 'TEXT REFERENCES users(id) ON DELETE CASCADE');
+  }
+
+  // Promote the earliest existing user to super_admin if none is assigned yet.
+  const saRow = await get("SELECT COUNT(*) AS c FROM users WHERE role='super_admin'");
+  if (Number(saRow?.c || 0) === 0) {
+    const firstUser = await get('SELECT id FROM users ORDER BY created_at ASC, id ASC LIMIT 1');
+    if (firstUser) {
+      await run("UPDATE users SET role='super_admin' WHERE id=?", [firstUser.id]);
+    }
+  }
+
+  await client.executeMultiple(`
+    CREATE INDEX IF NOT EXISTS idx_customers_user_id     ON customers(user_id);
+    CREATE INDEX IF NOT EXISTS idx_accounts_user_id      ON accounts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_transactions_user_id  ON transactions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expired_at   ON sessions(expired_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id    ON audit_logs(user_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+  `);
+}
+
+let readyPromise = null;
+function getReady() {
+  if (!readyPromise) {
+    readyPromise = initDb().catch(err => {
+      readyPromise = null;
+      throw err;
+    });
+  }
+  return readyPromise;
+}
+
+/**
+ * Generate the next globally unique prefixed ID for a table.
+ */
+async function nextId(table, prefix, minBase, padLen) {
+  const startPos = prefix.length + 1;
+  const row = await get(
+    `SELECT MAX(CAST(SUBSTR(id, ?) AS INTEGER)) AS maxNum FROM ${table} WHERE id LIKE ?`,
+    [startPos, `${prefix}%`]
+  );
+  const maxVal = row && row.maxNum ? Number(row.maxNum) : minBase;
+  const nextNum = Math.max(minBase, maxVal) + 1;
+  return prefix + String(nextNum).padStart(padLen, '0');
+}
+
+/**
+ * Append a structured event row to audit_logs.
+ */
+async function logAudit(userId, actorName, action, target = '—', details = '', executor = null) {
+  try {
+    const runner = executor || { run };
+    await runner.run(
+      'INSERT INTO audit_logs (user_id, actor_name, action, target, details) VALUES (?, ?, ?, ?, ?)',
+      [userId || null, actorName || 'System', action, target || '—', details || '']
+    );
+  } catch {
+    // Keep primary banking actions resilient even if audit write fails
+  }
+}
+
+module.exports = {
+  client,
+  get ready() { return getReady(); },
+  get,
+  all,
+  run,
+  transaction,
+  nextId,
+  logAudit,
+};

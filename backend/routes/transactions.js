@@ -1,39 +1,29 @@
 /* ==========================================================
    VAULTRIX — Transaction Routes
-   GET  /api/transactions           — paginated list
-   POST /api/transactions/deposit   — credit account
-   POST /api/transactions/withdraw  — debit with balance check
-   POST /api/transactions/transfer  — atomic debit + credit
+   GET  /api/transactions              — paginated list
+   POST /api/transactions/deposit      — credit account
+   POST /api/transactions/withdraw     — debit with balance check
+   POST /api/transactions/transfer     — atomic debit + credit
    POST /api/transactions/:id/rollback — reverse atomically
 ========================================================== */
 
-const router = require('express').Router();
-const db     = require('../database/db');
+const router       = require('express').Router();
+const db           = require('../database/db');
+const asyncHandler = require('../middleware/asyncHandler');
+const { requireAuth } = require('../middleware/auth');
 
-let txnSeq = 9200; // Runtime sequence counter (seeds start at 9000-9007)
-
-function pad(n, len = 4) { return String(n).padStart(len, '0'); }
 function nextTxnId() {
-  // find max existing id to avoid collision after restart
-  const maxRow = db.prepare("SELECT id FROM transactions ORDER BY id DESC LIMIT 1").get();
-  if (maxRow) {
-    const existing = parseInt(maxRow.id.replace('TXN-', ''), 10);
-    if (existing >= txnSeq) txnSeq = existing + 1;
-  }
-  return 'TXN-' + pad(txnSeq++);
-}
-
-function requireAuth(req, res, next) {
-  if (!req.session.userId) return res.status(401).json({ error: 'Not authenticated' });
-  next();
+  return db.nextId('transactions', 'TXN-', 1000, 4);
 }
 
 /* ---------- GET /api/transactions ---------- */
-router.get('/', requireAuth, (req, res) => {
+router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const { type, search, sort = 'desc', page = 1, limit = 200 } = req.query;
+  const safeLimit  = Math.max(1, Math.min(1000, parseInt(limit, 10) || 200));
+  const safeOffset = Math.max(0, ((parseInt(page, 10) || 1) - 1) * safeLimit);
 
-  let sql = 'SELECT * FROM transactions WHERE 1=1';
-  const params = [];
+  let sql = 'SELECT * FROM transactions WHERE user_id=?';
+  const params = [req.session.userId];
 
   if (type && type !== 'all') {
     sql += ' AND type=?';
@@ -51,96 +41,104 @@ router.get('/', requireAuth, (req, res) => {
     amount_desc: 'amount DESC',
     amount_asc:  'amount ASC',
   };
-  sql += ` ORDER BY ${orderMap[sort] || 'created_at DESC'}`;
-  sql += ` LIMIT ${Number(limit)} OFFSET ${(Number(page) - 1) * Number(limit)}`;
+  sql += ` ORDER BY ${orderMap[sort] || 'created_at DESC'} LIMIT ? OFFSET ?`;
+  params.push(safeLimit, safeOffset);
 
-  const rows = db.prepare(sql).all(...params);
+  const rows = await db.all(sql, params);
   res.json(rows);
-});
+}));
 
 /* ---------- POST /api/transactions/deposit ---------- */
-router.post('/deposit', requireAuth, (req, res) => {
+router.post('/deposit', requireAuth, asyncHandler(async (req, res) => {
   const { account_id, amount } = req.body;
   const amt = Number(amount);
+  const userId = req.session.userId;
 
   if (!account_id || !amt || amt <= 0)
     return res.status(400).json({ error: 'Valid account and positive amount are required.' });
 
-  const account = db.prepare('SELECT * FROM accounts WHERE id=?').get(account_id);
-  if (!account)      return res.status(404).json({ error: 'Account not found.' });
+  const account = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [account_id, userId]);
+  if (!account) return res.status(404).json({ error: 'Account not found.' });
   if (account.status !== 'Active')
     return res.status(400).json({ error: `Account is ${account.status}. Transactions not allowed.` });
 
-  const id = nextTxnId();
+  const id = await nextTxnId();
 
-  // Atomic DB transaction
-  const doDeposit = db.transaction(() => {
-    db.prepare('UPDATE accounts SET balance=balance+? WHERE id=?').run(amt, account_id);
-    db.prepare(`INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status)
-                VALUES (?,?,?,?,?,?,?)`)
-      .run(id, 'Deposit', amt, '—', account_id, 'Success', 'Eligible');
+  await db.transaction(async tx => {
+    await tx.run('UPDATE accounts SET balance=balance+? WHERE id=? AND user_id=?', [amt, account_id, userId]);
+    await tx.run(
+      `INSERT INTO transactions (id,user_id,type,amount,from_account,to_account,status,rollback_status)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [id, userId, 'Deposit', amt, '—', account_id, 'Success', 'Eligible']
+    );
+    await db.logAudit(userId, req.user.username, 'DEPOSIT', id, `Deposited ₹${amt} into ${account_id}`, tx);
   });
-  doDeposit();
 
-  const txn     = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
-  const updated = db.prepare('SELECT * FROM accounts WHERE id=?').get(account_id);
+  const txn     = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
+  const updated = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [account_id, userId]);
   res.status(201).json({ transaction: txn, account: updated });
-});
+}));
 
 /* ---------- POST /api/transactions/withdraw ---------- */
-router.post('/withdraw', requireAuth, (req, res) => {
+router.post('/withdraw', requireAuth, asyncHandler(async (req, res) => {
   const { account_id, amount } = req.body;
   const amt = Number(amount);
+  const userId = req.session.userId;
 
   if (!account_id || !amt || amt <= 0)
     return res.status(400).json({ error: 'Valid account and positive amount are required.' });
 
-  const account = db.prepare('SELECT * FROM accounts WHERE id=?').get(account_id);
-  if (!account)      return res.status(404).json({ error: 'Account not found.' });
+  const account = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [account_id, userId]);
+  if (!account) return res.status(404).json({ error: 'Account not found.' });
   if (account.status !== 'Active')
     return res.status(400).json({ error: `Account is ${account.status}. Transactions not allowed.` });
 
-  if (amt > account.balance) {
-    // Log the failed transaction
-    const id = nextTxnId();
-    db.prepare(`INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status)
-                VALUES (?,?,?,?,?,?,?)`)
-      .run(id, 'Withdraw', amt, account_id, '—', 'Failed', 'N/A');
+  if (amt > Number(account.balance)) {
+    const id = await nextTxnId();
+    await db.run(
+      `INSERT INTO transactions (id,user_id,type,amount,from_account,to_account,status,rollback_status)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [id, userId, 'Withdraw', amt, account_id, '—', 'Failed', 'N/A']
+    );
+    await db.logAudit(userId, req.user.username, 'WITHDRAW_FAILED', id, `Insufficient balance for ₹${amt} from ${account_id}`);
 
-    const txn = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
+    const txn = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
     return res.status(400).json({
-      error: `Insufficient balance. Available: ₹${account.balance.toLocaleString('en-IN')}`,
+      error: `Insufficient balance. Available: ₹${Number(account.balance).toLocaleString('en-IN')}`,
       transaction: txn,
       account
     });
   }
 
-  const id = nextTxnId();
-  const doWithdraw = db.transaction(() => {
-    db.prepare('UPDATE accounts SET balance=balance-? WHERE id=?').run(amt, account_id);
-    db.prepare(`INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status)
-                VALUES (?,?,?,?,?,?,?)`)
-      .run(id, 'Withdraw', amt, account_id, '—', 'Success', 'Eligible');
+  const id = await nextTxnId();
+  await db.transaction(async tx => {
+    await tx.run('UPDATE accounts SET balance=balance-? WHERE id=? AND user_id=?', [amt, account_id, userId]);
+    await tx.run(
+      `INSERT INTO transactions (id,user_id,type,amount,from_account,to_account,status,rollback_status)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [id, userId, 'Withdraw', amt, account_id, '—', 'Success', 'Eligible']
+    );
+    await db.logAudit(userId, req.user.username, 'WITHDRAW', id, `Withdrew ₹${amt} from ${account_id}`, tx);
   });
-  doWithdraw();
 
-  const txn     = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
-  const updated = db.prepare('SELECT * FROM accounts WHERE id=?').get(account_id);
+  const txn     = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
+  const updated = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [account_id, userId]);
   res.status(201).json({ transaction: txn, account: updated });
-});
+}));
 
 /* ---------- POST /api/transactions/transfer ---------- */
-router.post('/transfer', requireAuth, (req, res) => {
+router.post('/transfer', requireAuth, asyncHandler(async (req, res) => {
   const { from_account_id, to_account_id, amount } = req.body;
   const amt = Number(amount);
+  const userId = req.session.userId;
 
   if (!from_account_id || !to_account_id || !amt || amt <= 0)
     return res.status(400).json({ error: 'Both accounts and a positive amount are required.' });
   if (from_account_id === to_account_id)
     return res.status(400).json({ error: 'Source and destination accounts must differ.' });
 
-  const fromAcc = db.prepare('SELECT * FROM accounts WHERE id=?').get(from_account_id);
-  const toAcc   = db.prepare('SELECT * FROM accounts WHERE id=?').get(to_account_id);
+  const fromAcc = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [from_account_id, userId]);
+  const toAcc   = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [to_account_id, userId]);
 
   if (!fromAcc) return res.status(404).json({ error: 'Source account not found.' });
   if (!toAcc)   return res.status(404).json({ error: 'Destination account not found.' });
@@ -149,73 +147,98 @@ router.post('/transfer', requireAuth, (req, res) => {
   if (toAcc.status !== 'Active')
     return res.status(400).json({ error: `Destination account is ${toAcc.status}.` });
 
-  if (amt > fromAcc.balance) {
-    const id = nextTxnId();
-    db.prepare(`INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status)
-                VALUES (?,?,?,?,?,?,?)`)
-      .run(id, 'Transfer', amt, from_account_id, to_account_id, 'Failed', 'N/A');
+  if (amt > Number(fromAcc.balance)) {
+    const id = await nextTxnId();
+    await db.run(
+      `INSERT INTO transactions (id,user_id,type,amount,from_account,to_account,status,rollback_status)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [id, userId, 'Transfer', amt, from_account_id, to_account_id, 'Failed', 'N/A']
+    );
+    await db.logAudit(
+      userId,
+      req.user.username,
+      'TRANSFER_FAILED',
+      id,
+      `Insufficient balance for ₹${amt} (${from_account_id} → ${to_account_id})`
+    );
 
-    const txn = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
+    const txn = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
     return res.status(400).json({
-      error: `Insufficient balance. Available: ₹${fromAcc.balance.toLocaleString('en-IN')}`,
+      error: `Insufficient balance. Available: ₹${Number(fromAcc.balance).toLocaleString('en-IN')}`,
       transaction: txn
     });
   }
 
-  const id = nextTxnId();
+  const id = await nextTxnId();
 
-  // Atomic: debit from + credit to + log
-  const doTransfer = db.transaction(() => {
-    db.prepare('UPDATE accounts SET balance=balance-? WHERE id=?').run(amt, from_account_id);
-    db.prepare('UPDATE accounts SET balance=balance+? WHERE id=?').run(amt, to_account_id);
-    db.prepare(`INSERT INTO transactions (id,type,amount,from_account,to_account,status,rollback_status)
-                VALUES (?,?,?,?,?,?,?)`)
-      .run(id, 'Transfer', amt, from_account_id, to_account_id, 'Success', 'Eligible');
+  await db.transaction(async tx => {
+    await tx.run('UPDATE accounts SET balance=balance-? WHERE id=? AND user_id=?', [amt, from_account_id, userId]);
+    await tx.run('UPDATE accounts SET balance=balance+? WHERE id=? AND user_id=?', [amt, to_account_id, userId]);
+    await tx.run(
+      `INSERT INTO transactions (id,user_id,type,amount,from_account,to_account,status,rollback_status)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [id, userId, 'Transfer', amt, from_account_id, to_account_id, 'Success', 'Eligible']
+    );
+    await db.logAudit(userId, req.user.username, 'TRANSFER', id, `Transferred ₹${amt} (${from_account_id} → ${to_account_id})`, tx);
   });
-  doTransfer();
 
-  const txn         = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
-  const updatedFrom = db.prepare('SELECT * FROM accounts WHERE id=?').get(from_account_id);
-  const updatedTo   = db.prepare('SELECT * FROM accounts WHERE id=?').get(to_account_id);
+  const txn         = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
+  const updatedFrom = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [from_account_id, userId]);
+  const updatedTo   = await db.get('SELECT * FROM accounts WHERE id=? AND user_id=?', [to_account_id, userId]);
 
   res.status(201).json({ transaction: txn, from: updatedFrom, to: updatedTo });
-});
+}));
 
 /* ---------- POST /api/transactions/:id/rollback ---------- */
-router.post('/:id/rollback', requireAuth, (req, res) => {
+router.post('/:id/rollback', requireAuth, asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const txn = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
+  const userId = req.session.userId;
+  const txn = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
 
   if (!txn) return res.status(404).json({ error: 'Transaction not found.' });
   if (txn.rollback_status !== 'Eligible')
     return res.status(400).json({ error: `Transaction is not eligible for rollback (status: ${txn.rollback_status}).` });
 
-  // Atomic rollback: reverse balances + update status
-  const doRollback = db.transaction(() => {
-    if (txn.type === 'Deposit') {
-      const acc = db.prepare('SELECT balance FROM accounts WHERE id=?').get(txn.to_account);
-      if (acc && acc.balance < txn.amount)
-        throw new Error('Cannot roll back: account has insufficient balance to reverse the deposit.');
-      db.prepare('UPDATE accounts SET balance=balance-? WHERE id=?').run(txn.amount, txn.to_account);
-    }
-    if (txn.type === 'Withdraw') {
-      db.prepare('UPDATE accounts SET balance=balance+? WHERE id=?').run(txn.amount, txn.from_account);
-    }
-    if (txn.type === 'Transfer') {
-      db.prepare('UPDATE accounts SET balance=balance+? WHERE id=?').run(txn.amount, txn.from_account);
-      db.prepare('UPDATE accounts SET balance=balance-? WHERE id=?').run(txn.amount, txn.to_account);
-    }
-    db.prepare("UPDATE transactions SET status='Rolled Back', rollback_status='Rolled Back' WHERE id=?").run(id);
-  });
+  const amt = Number(txn.amount);
 
   try {
-    doRollback();
+    await db.transaction(async tx => {
+      if (txn.type === 'Deposit') {
+        const toAcc = await tx.get('SELECT id, balance FROM accounts WHERE id=? AND user_id=?', [txn.to_account, userId]);
+        if (!toAcc)
+          throw new Error('Cannot roll back: destination account no longer exists.');
+        if (Number(toAcc.balance) < amt)
+          throw new Error('Cannot roll back: account has insufficient balance to reverse the deposit.');
+        await tx.run('UPDATE accounts SET balance=balance-? WHERE id=? AND user_id=?', [amt, txn.to_account, userId]);
+      }
+      if (txn.type === 'Withdraw') {
+        const fromAcc = await tx.get('SELECT id FROM accounts WHERE id=? AND user_id=?', [txn.from_account, userId]);
+        if (!fromAcc)
+          throw new Error('Cannot roll back: source account no longer exists.');
+        await tx.run('UPDATE accounts SET balance=balance+? WHERE id=? AND user_id=?', [amt, txn.from_account, userId]);
+      }
+      if (txn.type === 'Transfer') {
+        const fromAcc = await tx.get('SELECT id FROM accounts WHERE id=? AND user_id=?', [txn.from_account, userId]);
+        const toAcc   = await tx.get('SELECT id, balance FROM accounts WHERE id=? AND user_id=?', [txn.to_account, userId]);
+        if (!fromAcc || !toAcc)
+          throw new Error('Cannot roll back: one or both accounts no longer exist.');
+        if (Number(toAcc.balance) < amt)
+          throw new Error('Cannot roll back: destination account has insufficient balance to reverse the transfer.');
+        await tx.run('UPDATE accounts SET balance=balance+? WHERE id=? AND user_id=?', [amt, txn.from_account, userId]);
+        await tx.run('UPDATE accounts SET balance=balance-? WHERE id=? AND user_id=?', [amt, txn.to_account, userId]);
+      }
+      await tx.run(
+        "UPDATE transactions SET status='Rolled Back', rollback_status='Rolled Back' WHERE id=? AND user_id=?",
+        [id, userId]
+      );
+      await db.logAudit(userId, req.user.username, 'ROLLBACK', id, `Rolled back ${txn.type} of ₹${amt}`, tx);
+    });
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
 
-  const updated = db.prepare('SELECT * FROM transactions WHERE id=?').get(id);
+  const updated = await db.get('SELECT * FROM transactions WHERE id=? AND user_id=?', [id, userId]);
   res.json({ message: `Transaction ${id} rolled back successfully.`, transaction: updated });
-});
+}));
 
 module.exports = router;

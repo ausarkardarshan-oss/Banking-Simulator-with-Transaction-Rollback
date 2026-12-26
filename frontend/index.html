@@ -53,7 +53,7 @@
         <p class="auth-error" id="loginError"></p>
         <div class="field">
           <label>Username or email</label>
-          <input type="text" class="form-control" id="loginId" placeholder="e.g. demo" required>
+          <input type="text" class="form-control" id="loginId" placeholder="Username or email" required>
           <span class="error-msg">Enter your username or email.</span>
         </div>
         <div class="field">
@@ -62,7 +62,6 @@
           <span class="error-msg">Password must be at least 6 characters.</span>
         </div>
         <button type="submit" class="btn-action btn-save btn-wide" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Log in</button>
-        <p class="auth-hint">Demo account — <b>demo</b> / <b>demo123</b></p>
       </form>
 
       <!-- REGISTER -->
@@ -120,6 +119,7 @@
     <li><a href="#" class="nav-link-item" data-target="history">Transactions</a></li>
     <li><a href="#" class="nav-link-item" data-target="rollback">Rollback</a></li>
     <li><a href="#" class="nav-link-item" data-target="settings">Settings</a></li>
+    <li id="navSuperAdmin" style="display:none;"><a href="#" class="nav-link-item" data-target="superAdmin">Super Admin</a></li>
   </ul>
 
   <div class="topnav-right">
@@ -159,8 +159,10 @@
       <li><a href="#" class="side-link" data-target="transfer"><i class="fa-solid fa-right-left"></i><span>Transfer Money</span></a></li>
       <li><a href="#" class="side-link" data-target="rollback"><i class="fa-solid fa-arrow-rotate-left"></i><span>Rollback</span></a></li>
       <li><a href="#" class="side-link" data-target="history"><i class="fa-solid fa-scroll"></i><span>History</span></a></li>
+      <li><a href="#" class="side-link" data-target="auditLogs"><i class="fa-solid fa-clipboard-list"></i><span>Audit Log</span></a></li>
       <li><a href="#" class="side-link" data-target="profile"><i class="fa-solid fa-id-badge"></i><span>Profile</span></a></li>
       <li><a href="#" class="side-link" data-target="settings"><i class="fa-solid fa-gear"></i><span>Settings</span></a></li>
+      <li id="sideSuperAdmin" style="display:none;"><a href="#" class="side-link" data-target="superAdmin"><i class="fa-solid fa-shield-halved"></i><span>Super Admin</span></a></li>
     </ul>
     <div class="side-logout">
       <a href="#" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i><span>Logout</span></a>
@@ -505,6 +507,7 @@
             <option value="amount_desc">Amount: high to low</option>
             <option value="amount_asc">Amount: low to high</option>
           </select>
+          <button type="button" class="btn-action btn-save" id="historyExportCsvBtn"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
         </div>
         <div class="table-scroll">
           <table class="modern-table" id="historyTable">
@@ -513,6 +516,27 @@
           </table>
         </div>
         <div class="pagination" id="historyPagination"></div>
+      </div>
+    </section>
+
+    <!-- ============ AUDIT LOGS ============ -->
+    <section class="view" id="auditLogs">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-clipboard-list"></i> Audit Log</h2>
+        <p>Security and activity trail for your workspace events.</p>
+      </div>
+      <div class="glass-card table-card">
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="auditSearch" placeholder="Search action, target, or details…"></div>
+          <button type="button" class="btn-action btn-update" id="auditRefreshBtn"><i class="fa-solid fa-rotate"></i> Refresh</button>
+          <button type="button" class="btn-action btn-save" id="auditExportCsvBtn"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="auditLogsTable">
+            <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -532,6 +556,7 @@
           </div>
           <h3 id="profileNameDisplay">Aditi Rao</h3>
           <p class="profile-role" id="profileUsernameDisplay">@aditi.rao</p>
+          <span class="badge badge-warn" id="profileRoleBadge" style="display:none;margin-bottom:12px;">Super Admin</span>
           <ul class="profile-meta">
             <li><i class="fa-solid fa-envelope"></i> <span id="profileEmailDisplay">aditi.rao@vaultrix.dev</span></li>
             <li><i class="fa-solid fa-phone"></i> <span id="profilePhoneDisplay">Not provided</span></li>
@@ -595,6 +620,87 @@
         </form>
       </div>
     </div>
+
+    <!-- ============ SUPER ADMIN ============ -->
+    <section class="view" id="superAdmin">
+      <div class="view-head">
+        <h2><i class="fa-solid fa-shield-halved"></i> Super Admin Console</h2>
+        <p>Manage all SaaS tenants, user roles, account statuses, and platform-wide transactions.</p>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-icon icon-blue"><i class="fa-solid fa-users-gear"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalUsers">0</span><span class="stat-label">Total Tenants / Users</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-purple"><i class="fa-solid fa-user"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalCustomers">0</span><span class="stat-label">Platform Customers</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-blue"><i class="fa-solid fa-building-columns"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalAccounts">0</span><span class="stat-label">Platform Accounts</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-green"><i class="fa-solid fa-sack-dollar"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalBalance">₹0</span><span class="stat-label">Platform Balance</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-purple"><i class="fa-solid fa-right-left"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalTxns">0</span><span class="stat-label">Platform Transactions</span></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon icon-red"><i class="fa-solid fa-arrow-rotate-left"></i></div>
+          <div class="stat-info"><span class="stat-num" id="adminTotalRollbacks">0</span><span class="stat-label">Platform Rollbacks</span></div>
+        </div>
+      </div>
+
+      <div class="glass-card table-card" style="margin-bottom:20px;">
+        <div class="glass-card-head">
+          <h3>Registered Tenants &amp; Users</h3>
+          <button type="button" class="btn-action btn-update" id="adminRefreshBtn"><i class="fa-solid fa-rotate"></i> Refresh</button>
+        </div>
+        <div class="table-toolbar">
+          <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="adminUserSearch" placeholder="Search users by name, username, or email…"></div>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="adminUsersTable">
+            <thead>
+              <tr><th>ID</th><th>User</th><th>Role</th><th>Status</th><th>Customers</th><th>Accounts</th><th>Balance</th><th>Actions</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="glass-card table-card" style="margin-bottom:20px;">
+        <div class="glass-card-head">
+          <h3>Platform-Wide Transactions</h3>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="adminTxnsTable">
+            <thead>
+              <tr><th>Txn ID</th><th>Tenant</th><th>Type</th><th>From</th><th>To</th><th>Amount</th><th>Status</th><th>Date</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="glass-card table-card">
+        <div class="glass-card-head">
+          <h3>Platform Audit Log</h3>
+        </div>
+        <div class="table-scroll">
+          <table class="modern-table" id="adminAuditTable">
+            <thead>
+              <tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
 
     <!-- ============ SETTINGS ============ -->
     <section class="view" id="settings">

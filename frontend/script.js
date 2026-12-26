@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
     get:    (path)        => API.request('GET',    path),
     post:   (path, body)  => API.request('POST',   path, body),
     put:    (path, body)  => API.request('PUT',    path, body),
+    patch:  (path, body)  => API.request('PATCH',  path, body),
     delete: (path)        => API.request('DELETE', path),
   };
 
@@ -42,6 +43,10 @@ document.addEventListener('DOMContentLoaded', () => {
     editingAccountId: null,
     historyPage: 1,
     historyPageSize: 8,
+    auditLogs: [],
+    adminUsers: [],
+    adminTransactions: [],
+    adminAuditLogs: [],
   };
 
   /* ---------------- UTILITIES ---------------- */
@@ -49,6 +54,24 @@ document.addEventListener('DOMContentLoaded', () => {
   const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
   const fmtINR = n => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
   const pad = (n, len = 4) => String(n).padStart(len, '0');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function downloadCsv(filename, headers, rows) {
+    const csvCell = v => {
+      const str = String(v ?? '');
+      return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   /* ---------------- PRELOADER ---------------- */
   window.addEventListener('load', () => {
@@ -107,12 +130,15 @@ document.addEventListener('DOMContentLoaded', () => {
   ============================================================ */
   function switchView(target) {
     if (!target) return;
+    if (target === 'superAdmin' && state.currentUser?.role !== 'super_admin') return;
     $$('.view').forEach(v => v.classList.remove('active'));
     const el = document.getElementById(target);
     if (el) el.classList.add('active');
     $$('.nav-link-item, .side-link').forEach(a =>
       a.classList.toggle('active', a.dataset.target === target)
     );
+    if (target === 'auditLogs') loadAuditLogs();
+    if (target === 'superAdmin') loadSuperAdminData();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (window.innerWidth <= 768) $('#sidebar').classList.remove('mobile-open');
   }
@@ -302,8 +328,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  function updateRoleUI(user) {
+    const isAdmin = Boolean(user && user.role === 'super_admin');
+    if ($('#navSuperAdmin'))    $('#navSuperAdmin').style.display    = isAdmin ? '' : 'none';
+    if ($('#sideSuperAdmin'))   $('#sideSuperAdmin').style.display   = isAdmin ? '' : 'none';
+    if ($('#profileRoleBadge')) $('#profileRoleBadge').style.display = isAdmin ? 'inline-block' : 'none';
+  }
+
   async function logIn(user) {
     state.currentUser = user;
+    updateRoleUI(user);
     await loadAllData();
 
     $('#authScreen').classList.add('hide');
@@ -331,6 +365,11 @@ document.addEventListener('DOMContentLoaded', () => {
     state.accounts = [];
     state.transactions = [];
     state.notifications = [];
+    state.auditLogs = [];
+    state.adminUsers = [];
+    state.adminTransactions = [];
+    state.adminAuditLogs = [];
+    updateRoleUI(null);
     $('#appRoot').classList.remove('show');
     $('#authScreen').classList.remove('hide');
     $('#loginForm').reset();
@@ -1062,6 +1101,80 @@ document.addEventListener('DOMContentLoaded', () => {
   ['#historySearch'].forEach(sel => $(sel).addEventListener('input', () => { state.historyPage = 1; renderHistoryTable(); }));
   ['#historyFilter', '#historySort'].forEach(sel => $(sel).addEventListener('change', () => { state.historyPage = 1; renderHistoryTable(); }));
 
+  $('#historyExportCsvBtn')?.addEventListener('click', () => {
+    const rows = getFilteredHistory();
+    if (!rows.length) {
+      toast('error', 'Nothing to export', 'No transactions match your current filters.');
+      return;
+    }
+    const headers = ['Txn ID', 'Date', 'From Account', 'To Account', 'Type', 'Amount (INR)', 'Status', 'Rollback Status'];
+    const csvRows = rows.map(t => [
+      t.id,
+      t.created_at || (t.date ? t.date.toISOString() : ''),
+      t.from_account || '—',
+      t.to_account || '—',
+      t.type,
+      t.amount,
+      t.status,
+      t.rollback_status
+    ]);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`vaultrix-transactions-${dateStamp}.csv`, headers, csvRows);
+    toast('success', 'CSV exported', `Exported ${rows.length} transaction(s).`);
+  });
+
+  /* ============================================================
+     AUDIT LOGS
+  ============================================================ */
+  function getFilteredAuditLogs() {
+    const q = ($('#auditSearch')?.value || '').toLowerCase();
+    return state.auditLogs.filter(a =>
+      !q ||
+      (a.action || '').toLowerCase().includes(q) ||
+      (a.target || '').toLowerCase().includes(q) ||
+      (a.details || '').toLowerCase().includes(q) ||
+      (a.actor_name || '').toLowerCase().includes(q)
+    );
+  }
+
+  function renderAuditLogsTable() {
+    const tbody = $('#auditLogsTable tbody');
+    if (!tbody) return;
+    const rows = getFilteredAuditLogs();
+    tbody.innerHTML = rows.map(a => `
+      <tr>
+        <td>${esc(nowStrFromDate(new Date(a.created_at)))}</td>
+        <td>@${esc(a.actor_name)}</td>
+        <td><span class="badge badge-neutral">${esc(a.action)}</span></td>
+        <td class="mono">${esc(a.target || '—')}</td>
+        <td>${esc(a.details || '')}</td>
+      </tr>`).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">No audit log events yet.</td></tr>`;
+  }
+
+  async function loadAuditLogs() {
+    try {
+      state.auditLogs = await API.get('/api/audit-logs');
+      renderAuditLogsTable();
+    } catch (err) {
+      toast('error', 'Audit log load failed', err.message);
+    }
+  }
+
+  $('#auditSearch')?.addEventListener('input', () => renderAuditLogsTable());
+  $('#auditRefreshBtn')?.addEventListener('click', () => loadAuditLogs());
+  $('#auditExportCsvBtn')?.addEventListener('click', () => {
+    const rows = getFilteredAuditLogs();
+    if (!rows.length) {
+      toast('error', 'Nothing to export', 'No audit events match your search.');
+      return;
+    }
+    const headers = ['Time', 'Actor', 'Action', 'Target', 'Details'];
+    const csvRows = rows.map(a => [a.created_at, a.actor_name, a.action, a.target || '—', a.details || '']);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`vaultrix-audit-logs-${dateStamp}.csv`, headers, csvRows);
+    toast('success', 'CSV exported', `Exported ${rows.length} audit event(s).`);
+  });
+
   /* ============================================================
      DARK MODE + THEME
   ============================================================ */
@@ -1111,6 +1224,154 @@ document.addEventListener('DOMContentLoaded', () => {
     .skiptranslate { display: none !important; }
   `;
   document.head.appendChild(style);
+
+  /* ============================================================
+     SUPER ADMIN CONSOLE
+  ============================================================ */
+  async function loadSuperAdminData() {
+    if (state.currentUser?.role !== 'super_admin') return;
+    try {
+      const [overview, users, txns, auditRows] = await Promise.all([
+        API.get('/api/admin/overview'),
+        API.get('/api/admin/users'),
+        API.get('/api/admin/transactions'),
+        API.get('/api/admin/audit-logs'),
+      ]);
+      state.adminUsers = users;
+      state.adminTransactions = txns;
+      state.adminAuditLogs = auditRows;
+      renderAdminOverview(overview);
+      renderAdminUsers($('#adminUserSearch')?.value || '');
+      renderAdminTransactions();
+      renderAdminAuditLogs();
+    } catch (err) {
+      toast('error', 'Super Admin load failed', err.message);
+    }
+  }
+
+  function renderAdminOverview(ov) {
+    if (!ov) return;
+    $('#adminTotalUsers').textContent     = ov.totalUsers;
+    $('#adminTotalCustomers').textContent = ov.totalCustomers;
+    $('#adminTotalAccounts').textContent  = ov.totalAccounts;
+    $('#adminTotalBalance').textContent   = fmtINR(ov.totalBalance);
+    $('#adminTotalTxns').textContent      = ov.totalTransactions;
+    $('#adminTotalRollbacks').textContent = ov.rollbackTransactions;
+  }
+
+  function renderAdminUsers(filter = '') {
+    const tbody = $('#adminUsersTable tbody');
+    if (!tbody) return;
+    const q = filter.toLowerCase();
+    const rows = state.adminUsers.filter(u =>
+      u.name.toLowerCase().includes(q) ||
+      u.username.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.id.toLowerCase().includes(q)
+    );
+
+    tbody.innerHTML = rows.map(u => {
+      const isSelf = u.id === state.currentUser?.id;
+      const roleBadge = u.role === 'super_admin'
+        ? '<span class="badge badge-warn">Super Admin</span>'
+        : '<span class="badge badge-neutral">User</span>';
+      const statusBadgeHtml = u.status === 'Active'
+        ? '<span class="badge badge-success">Active</span>'
+        : '<span class="badge badge-danger">Suspended</span>';
+      const nextStatus = u.status === 'Active' ? 'Suspended' : 'Active';
+      const nextRole = u.role === 'super_admin' ? 'user' : 'super_admin';
+
+      return `
+        <tr data-id="${esc(u.id)}">
+          <td class="mono">${esc(u.id)}</td>
+          <td><strong>${esc(u.name)}</strong><br><small style="color:var(--muted)">@${esc(u.username)} · ${esc(u.email)}</small></td>
+          <td>${roleBadge}</td>
+          <td>${statusBadgeHtml}</td>
+          <td>${u.customerCount}</td>
+          <td>${u.accountCount}</td>
+          <td class="mono">${fmtINR(u.totalBalance)}</td>
+          <td style="white-space:nowrap;">
+            ${isSelf ? '<span class="badge badge-neutral">You</span>' : `
+              <button type="button" class="btn-action btn-update admin-status-btn" data-next="${nextStatus}">
+                ${u.status === 'Active' ? 'Suspend' : 'Activate'}
+              </button>
+              <button type="button" class="btn-action btn-save admin-role-btn" data-next="${nextRole}">
+                ${u.role === 'super_admin' ? 'Make User' : 'Make Admin'}
+              </button>
+              <button type="button" class="btn-action btn-delete admin-delete-btn" title="Delete tenant"><i class="fa-solid fa-trash"></i></button>
+            `}
+          </td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No users found.</td></tr>`;
+
+    $$('.admin-status-btn', tbody).forEach(btn => btn.addEventListener('click', async e => {
+      const id = e.target.closest('tr').dataset.id;
+      const next = btn.dataset.next;
+      try {
+        await API.patch(`/api/admin/users/${id}/status`, { status: next });
+        toast('success', 'User updated', `${id} is now ${next}.`);
+        loadSuperAdminData();
+      } catch (err) {
+        toast('error', 'Action failed', err.message);
+      }
+    }));
+
+    $$('.admin-role-btn', tbody).forEach(btn => btn.addEventListener('click', async e => {
+      const id = e.target.closest('tr').dataset.id;
+      const next = btn.dataset.next;
+      try {
+        await API.patch(`/api/admin/users/${id}/role`, { role: next });
+        toast('success', 'Role updated', `${id} role set to ${next}.`);
+        loadSuperAdminData();
+      } catch (err) {
+        toast('error', 'Action failed', err.message);
+      }
+    }));
+
+    $$('.admin-delete-btn', tbody).forEach(btn => btn.addEventListener('click', async e => {
+      const id = e.target.closest('tr').dataset.id;
+      if (!confirm(`Delete tenant ${id} and all their customers, accounts, and transactions?`)) return;
+      try {
+        await API.delete(`/api/admin/users/${id}`);
+        toast('success', 'Tenant deleted', `${id} and all associated records removed.`);
+        loadSuperAdminData();
+      } catch (err) {
+        toast('error', 'Delete failed', err.message);
+      }
+    }));
+  }
+
+  function renderAdminTransactions() {
+    const tbody = $('#adminTxnsTable tbody');
+    if (!tbody) return;
+    tbody.innerHTML = state.adminTransactions.map(t => `
+      <tr>
+        <td class="mono">${esc(t.id)}</td>
+        <td>@${esc(t.tenant_username || t.user_id || '—')}</td>
+        <td>${esc(t.type)}</td>
+        <td class="mono">${esc(t.from_account || '—')}</td>
+        <td class="mono">${esc(t.to_account || '—')}</td>
+        <td class="mono">${fmtINR(t.amount)}</td>
+        <td>${statusBadge(t.status)}</td>
+        <td>${nowStrFromDate(new Date(t.created_at))}</td>
+      </tr>`).join('') || `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No platform transactions yet.</td></tr>`;
+  }
+
+  function renderAdminAuditLogs() {
+    const tbody = $('#adminAuditTable tbody');
+    if (!tbody) return;
+    tbody.innerHTML = state.adminAuditLogs.map(a => `
+      <tr>
+        <td>${esc(nowStrFromDate(new Date(a.created_at)))}</td>
+        <td>@${esc(a.actor_name)}</td>
+        <td><span class="badge badge-neutral">${esc(a.action)}</span></td>
+        <td class="mono">${esc(a.target || '—')}</td>
+        <td>${esc(a.details || '')}</td>
+      </tr>`).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">No platform audit events yet.</td></tr>`;
+  }
+
+  $('#adminUserSearch')?.addEventListener('input', e => renderAdminUsers(e.target.value));
+  $('#adminRefreshBtn')?.addEventListener('click', () => loadSuperAdminData());
 
   /* ============================================================
      BOOTSTRAP — check session and start the app

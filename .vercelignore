@@ -1,0 +1,5 @@
+backend/database/vaultrix.db
+backend/database/vaultrix.db-shm
+backend/database/vaultrix.db-wal
+.env
+*.log
