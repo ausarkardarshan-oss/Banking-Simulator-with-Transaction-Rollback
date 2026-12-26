@@ -30,22 +30,69 @@
   </div>
 </div>
 
-<!-- ============ AUTH SCREEN (Login / Register) ============ -->
+<!-- ============ AUTH SCREEN (Login / Register / Forgot Password) ============ -->
 <div class="auth-screen" id="authScreen">
   <div class="auth-side">
+    <div class="auth-orb orb-1"></div>
+    <div class="auth-orb orb-2"></div>
+
     <div class="auth-side-inner">
-      <span class="brand-mark"><i class="fa-solid fa-arrow-rotate-left"></i></span>
+      <div class="auth-brand-row">
+        <span class="brand-mark"><i class="fa-solid fa-arrow-rotate-left"></i></span>
+        <span class="auth-badge-pill"><i class="fa-solid fa-shield-halved"></i> ACID Ledger · Multi-Tenant SaaS</span>
+      </div>
       <h1>Vaultrix</h1>
       <p>Every transaction has an undo button. Deposits, withdrawals and transfers you can trust — and reverse, if something goes wrong.</p>
+
+      <!-- Interactive Rollback Preview Card -->
+      <div class="auth-preview-card" id="authPreviewCard">
+        <div class="preview-head">
+          <span class="mono"><i class="fa-solid fa-bolt"></i> TXN-LIVE · Transfer</span>
+          <span class="preview-status is-success" id="previewStatusBadge">Success</span>
+        </div>
+        <div class="preview-route">
+          <div class="preview-acc">
+            <small>From AC200001</small>
+            <strong class="mono" id="previewFromBal">₹40,000</strong>
+          </div>
+          <div class="preview-arrow"><i class="fa-solid fa-right-left"></i><span>₹10,000</span></div>
+          <div class="preview-acc">
+            <small>To AC200003</small>
+            <strong class="mono" id="previewToBal">₹25,000</strong>
+          </div>
+        </div>
+        <button type="button" class="preview-undo-btn" id="previewUndoBtn">
+          <i class="fa-solid fa-arrow-rotate-left"></i> <span>Try Rollback Undo</span>
+        </button>
+      </div>
+
+      <!-- Interactive Feature Pills -->
+      <div class="auth-feature-pills" id="authFeaturePills">
+        <button type="button" class="feature-pill active" data-desc="Atomic SQLite/Turso transactions ensure deposits, transfers, and rollbacks never partially fail."><i class="fa-solid fa-arrow-rotate-left"></i> ACID Rollback</button>
+        <button type="button" class="feature-pill" data-desc="Each tenant manages isolated customers, accounts, and statements with Super Admin oversight."><i class="fa-solid fa-users-gear"></i> Multi-Tenant SaaS</button>
+        <button type="button" class="feature-pill" data-desc="Every login, transfer, password reset, and rollback is recorded in an exportable audit trail."><i class="fa-solid fa-clipboard-list"></i> Audit Trail</button>
+      </div>
+      <p class="feature-pill-desc" id="featurePillDesc">Atomic SQLite/Turso transactions ensure deposits, transfers, and rollbacks never partially fail.</p>
+
       <div class="auth-side-decor"><i class="fa-solid fa-arrow-rotate-left"></i></div>
     </div>
   </div>
 
   <div class="auth-form-wrap">
-    <div class="auth-card">
-      <div class="auth-tabs">
-        <button class="auth-tab active" id="tabLogin">Log in</button>
-        <button class="auth-tab" id="tabRegister">Create account</button>
+    <div class="auth-card" id="authCard">
+      <div class="auth-card-top">
+        <div>
+          <h2 class="auth-title" id="authTitle">Welcome back</h2>
+          <p class="auth-subtitle" id="authSubtitle">Sign in to access your Vaultrix ledger.</p>
+        </div>
+        <button type="button" class="icon-btn" id="authThemeToggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+          <i class="fa-solid fa-moon"></i>
+        </button>
+      </div>
+
+      <div class="auth-tabs" id="authTabs">
+        <button type="button" class="auth-tab active" id="tabLogin">Log in</button>
+        <button type="button" class="auth-tab" id="tabRegister">Create account</button>
       </div>
 
       <!-- LOGIN -->
@@ -53,13 +100,27 @@
         <p class="auth-error" id="loginError"></p>
         <div class="field">
           <label>Username or email</label>
-          <input type="text" class="form-control" id="loginId" placeholder="Username or email" required>
+          <div class="input-wrap">
+            <i class="fa-regular fa-user input-lead"></i>
+            <input type="text" class="form-control has-lead" id="loginId" placeholder="Username or email" autocomplete="username" required>
+          </div>
           <span class="error-msg">Enter your username or email.</span>
         </div>
         <div class="field">
           <label>Password</label>
-          <input type="password" class="form-control" id="loginPassword" placeholder="••••••••" required minlength="6">
+          <div class="input-wrap">
+            <i class="fa-solid fa-lock input-lead"></i>
+            <input type="password" class="form-control has-lead has-eye" id="loginPassword" placeholder="••••••••" autocomplete="current-password" required minlength="6">
+            <button type="button" class="pw-toggle" data-target="loginPassword" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+          </div>
           <span class="error-msg">Password must be at least 6 characters.</span>
+        </div>
+        <div class="auth-row-between">
+          <label class="remember-check">
+            <input type="checkbox" id="loginRemember" checked>
+            <span>Remember me (7d)</span>
+          </label>
+          <button type="button" class="auth-link-btn" id="openForgotBtn">Forgot password?</button>
         </div>
         <button type="submit" class="btn-action btn-save btn-wide" id="loginBtn"><i class="fa-solid fa-right-to-bracket"></i> Log in</button>
       </form>
@@ -69,30 +130,129 @@
         <p class="auth-error" id="registerError"></p>
         <div class="field">
           <label>Full name</label>
-          <input type="text" class="form-control" id="regName" placeholder="e.g. Rahul Mehta" required>
+          <div class="input-wrap">
+            <i class="fa-regular fa-id-card input-lead"></i>
+            <input type="text" class="form-control has-lead" id="regName" placeholder="e.g. Rahul Mehta" autocomplete="name" required>
+          </div>
           <span class="error-msg">Enter your full name.</span>
         </div>
         <div class="field">
           <label>Username</label>
-          <input type="text" class="form-control" id="regUsername" placeholder="Choose a username" required minlength="4">
+          <div class="input-wrap">
+            <i class="fa-solid fa-at input-lead"></i>
+            <input type="text" class="form-control has-lead" id="regUsername" placeholder="Choose a username (min 4 chars)" autocomplete="username" required minlength="4">
+          </div>
           <span class="error-msg">Username must be at least 4 characters.</span>
         </div>
         <div class="field">
           <label>Email</label>
-          <input type="email" class="form-control" id="regEmail" placeholder="name@example.com" required>
+          <div class="input-wrap">
+            <i class="fa-regular fa-envelope input-lead"></i>
+            <input type="email" class="form-control has-lead" id="regEmail" placeholder="name@example.com" autocomplete="email" required>
+          </div>
           <span class="error-msg">Enter a valid email address.</span>
         </div>
         <div class="field">
           <label>Password</label>
-          <input type="password" class="form-control" id="regPassword" placeholder="At least 6 characters" required minlength="6">
+          <div class="input-wrap">
+            <i class="fa-solid fa-lock input-lead"></i>
+            <input type="password" class="form-control has-lead has-eye" id="regPassword" placeholder="At least 6 characters" autocomplete="new-password" required minlength="6">
+            <button type="button" class="pw-toggle" data-target="regPassword" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+          </div>
+          <div class="pw-strength" id="regStrength">
+            <div class="pw-strength-bar"><span></span></div>
+            <small class="pw-strength-label">Password strength</small>
+          </div>
           <span class="error-msg">Password must be at least 6 characters.</span>
         </div>
         <div class="field">
           <label>Confirm password</label>
-          <input type="password" class="form-control" id="regConfirmPassword" placeholder="Re-enter password" required minlength="6">
+          <div class="input-wrap">
+            <i class="fa-solid fa-shield input-lead"></i>
+            <input type="password" class="form-control has-lead has-eye" id="regConfirmPassword" placeholder="Re-enter password" autocomplete="new-password" required minlength="6">
+            <button type="button" class="pw-toggle" data-target="regConfirmPassword" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+          </div>
           <span class="error-msg" id="regConfirmError">Passwords must match.</span>
         </div>
         <button type="submit" class="btn-action btn-save btn-wide" id="registerBtn"><i class="fa-solid fa-user-plus"></i> Create account</button>
+      </form>
+
+      <!-- FORGOT / RESET PASSWORD -->
+      <form id="forgotForm" class="stack-form auth-form" novalidate>
+        <p class="auth-error" id="forgotError"></p>
+
+        <!-- Step 1: Request Code -->
+        <div id="forgotStep1" class="auth-step active">
+          <div class="field">
+            <label>Username</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-at input-lead"></i>
+              <input type="text" class="form-control has-lead" id="forgotUsername" placeholder="Your registered username" required minlength="4">
+            </div>
+            <span class="error-msg">Enter your username.</span>
+          </div>
+          <div class="field">
+            <label>Registered email</label>
+            <div class="input-wrap">
+              <i class="fa-regular fa-envelope input-lead"></i>
+              <input type="email" class="form-control has-lead" id="forgotEmail" placeholder="name@example.com" required>
+            </div>
+            <span class="error-msg">Enter your registered email address.</span>
+          </div>
+          <button type="button" class="btn-action btn-save btn-wide" id="forgotRequestBtn">
+            <i class="fa-solid fa-paper-plane"></i> Send verification code
+          </button>
+        </div>
+
+        <!-- Step 2: Enter Code & New Password -->
+        <div id="forgotStep2" class="auth-step">
+          <div class="auth-info-banner" id="forgotCodeBanner" style="display:none;">
+            <div>
+              <small><i class="fa-solid fa-key"></i> Verification code (<span id="forgotCountdown">15:00</span>)</small>
+              <strong class="mono" id="forgotCodeDisplay">000000</strong>
+            </div>
+            <button type="button" class="btn-action btn-update" id="fillResetCodeBtn">Auto-fill</button>
+          </div>
+
+          <div class="field">
+            <label>6-digit verification code</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-hashtag input-lead"></i>
+              <input type="text" class="form-control has-lead mono" id="resetCode" placeholder="6-digit code" pattern="[0-9]{6}" maxlength="6" required>
+            </div>
+            <span class="error-msg">Enter the 6-digit verification code.</span>
+          </div>
+          <div class="field">
+            <label>New password</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-lock input-lead"></i>
+              <input type="password" class="form-control has-lead has-eye" id="resetNewPassword" placeholder="At least 6 characters" autocomplete="new-password" required minlength="6">
+              <button type="button" class="pw-toggle" data-target="resetNewPassword" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+            </div>
+            <div class="pw-strength" id="resetStrength">
+              <div class="pw-strength-bar"><span></span></div>
+              <small class="pw-strength-label">Password strength</small>
+            </div>
+            <span class="error-msg">New password must be at least 6 characters.</span>
+          </div>
+          <div class="field">
+            <label>Confirm new password</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-shield input-lead"></i>
+              <input type="password" class="form-control has-lead has-eye" id="resetConfirmPassword" placeholder="Re-enter new password" autocomplete="new-password" required minlength="6">
+              <button type="button" class="pw-toggle" data-target="resetConfirmPassword" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
+            </div>
+            <span class="error-msg" id="resetConfirmError">Passwords must match.</span>
+          </div>
+          <button type="submit" class="btn-action btn-save btn-wide" id="forgotResetBtn">
+            <i class="fa-solid fa-check"></i> Reset password
+          </button>
+          <button type="button" class="auth-link-btn" id="forgotResendBtn" style="align-self:center;">Request a new code</button>
+        </div>
+
+        <button type="button" class="auth-link-btn" id="backToLoginBtn" style="align-self:center;">
+          <i class="fa-solid fa-arrow-left"></i> Back to Log in
+        </button>
       </form>
     </div>
   </div>

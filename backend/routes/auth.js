@@ -3,9 +3,12 @@
    POST /api/auth/login
    POST /api/auth/register
    POST /api/auth/logout
+   POST /api/auth/forgot-password
+   POST /api/auth/reset-password
    GET  /api/auth/me
 ========================================================== */
 
+const crypto       = require('crypto');
 const router       = require('express').Router();
 const bcrypt       = require('bcryptjs');
 const db           = require('../database/db');
@@ -13,6 +16,8 @@ const asyncHandler = require('../middleware/asyncHandler');
 const { requireAuth } = require('../middleware/auth');
 
 const SAFE_USER_COLS = 'id,name,username,email,mobile,avatar,role,status,created_at';
+const RESET_TTL_MS   = 15 * 60 * 1000;
+const MAX_RESET_ATTEMPTS = 5;
 
 /* ---------- GET /api/auth/me ---------- */
 router.get('/me', asyncHandler(async (req, res) => {
@@ -27,7 +32,7 @@ router.get('/me', asyncHandler(async (req, res) => {
 
 /* ---------- POST /api/auth/login ---------- */
 router.post('/login', asyncHandler(async (req, res) => {
-  const { identifier, password } = req.body;
+  const { identifier, password, rememberMe } = req.body;
 
   if (!identifier || !password)
     return res.status(400).json({ error: 'Username/email and password are required.' });
@@ -49,6 +54,8 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
 
   req.session.userId = user.id;
+  req.session.cookie.maxAge = rememberMe ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+
   await db.logAudit(user.id, user.username, 'LOGIN_SUCCESS', user.id, `Role: ${user.role}`);
   const { password_hash, ...safeUser } = user;
   res.json({ message: 'Login successful', user: safeUser });
@@ -88,6 +95,100 @@ router.post('/register', asyncHandler(async (req, res) => {
   req.session.userId = id;
   await db.logAudit(id, newUser.username, 'REGISTER', id, `Registered with role ${role}`);
   res.status(201).json({ message: 'Account created', user: newUser });
+}));
+
+/* ---------- POST /api/auth/forgot-password ---------- */
+router.post('/forgot-password', asyncHandler(async (req, res) => {
+  const { username, email } = req.body;
+
+  if (!username || !email)
+    return res.status(400).json({ error: 'Both username and registered email are required.' });
+
+  const user = await db.get(
+    'SELECT * FROM users WHERE LOWER(username)=? AND LOWER(email)=?',
+    [username.trim().toLowerCase(), email.trim().toLowerCase()]
+  );
+
+  if (!user)
+    return res.status(404).json({ error: 'No account found matching both that username and email.' });
+
+  if (user.status === 'Suspended')
+    return res.status(403).json({ error: 'Your account is suspended. Contact the Super Admin.' });
+
+  const code      = String(crypto.randomInt(100000, 1000000));
+  const codeHash  = bcrypt.hashSync(code, 8);
+  const resetId   = 'RST-' + crypto.randomBytes(6).toString('hex');
+  const expiresAt = Date.now() + RESET_TTL_MS;
+
+  await db.transaction(async tx => {
+    await tx.run('UPDATE password_resets SET used=1 WHERE user_id=? AND used=0', [user.id]);
+    await tx.run(
+      'INSERT INTO password_resets (id, user_id, code_hash, expires_at) VALUES (?, ?, ?, ?)',
+      [resetId, user.id, codeHash, expiresAt]
+    );
+    await db.logAudit(user.id, user.username, 'PASSWORD_RESET_REQUEST', user.id, 'Generated 6-digit password reset code', tx);
+  });
+
+  res.json({
+    message: 'Verification code generated (valid for 15 minutes).',
+    resetCode: code,
+    expiresInMinutes: 15,
+    username: user.username,
+  });
+}));
+
+/* ---------- POST /api/auth/reset-password ---------- */
+router.post('/reset-password', asyncHandler(async (req, res) => {
+  const { username, email, code, newPassword } = req.body;
+
+  if (!username || !email || !code || !newPassword)
+    return res.status(400).json({ error: 'Username, email, verification code, and new password are required.' });
+  if (!/^[0-9]{6}$/.test(String(code).trim()))
+    return res.status(400).json({ error: 'Verification code must be 6 digits.' });
+  if (String(newPassword).length < 6)
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+
+  const user = await db.get(
+    'SELECT * FROM users WHERE LOWER(username)=? AND LOWER(email)=?',
+    [username.trim().toLowerCase(), email.trim().toLowerCase()]
+  );
+  if (!user)
+    return res.status(404).json({ error: 'Account not found.' });
+
+  const resetRow = await db.get(
+    'SELECT * FROM password_resets WHERE user_id=? AND used=0 ORDER BY created_at DESC LIMIT 1',
+    [user.id]
+  );
+
+  if (!resetRow || Number(resetRow.expires_at) <= Date.now()) {
+    if (resetRow) await db.run('UPDATE password_resets SET used=1 WHERE id=?', [resetRow.id]);
+    return res.status(400).json({ error: 'Reset code is invalid or expired. Please request a new one.' });
+  }
+
+  if (Number(resetRow.attempts) >= MAX_RESET_ATTEMPTS) {
+    await db.run('UPDATE password_resets SET used=1 WHERE id=?', [resetRow.id]);
+    return res.status(429).json({ error: 'Too many invalid attempts. Please request a new reset code.' });
+  }
+
+  if (!bcrypt.compareSync(String(code).trim(), resetRow.code_hash)) {
+    const nextAttempts = Number(resetRow.attempts) + 1;
+    await db.run(
+      'UPDATE password_resets SET attempts=?, used=? WHERE id=?',
+      [nextAttempts, nextAttempts >= MAX_RESET_ATTEMPTS ? 1 : 0, resetRow.id]
+    );
+    await db.logAudit(user.id, user.username, 'PASSWORD_RESET_FAILED', user.id, `Invalid reset code (attempt ${nextAttempts})`);
+    return res.status(400).json({ error: 'Invalid verification code.' });
+  }
+
+  const newHash = bcrypt.hashSync(newPassword, 10);
+  await db.transaction(async tx => {
+    await tx.run('UPDATE users SET password_hash=? WHERE id=?', [newHash, user.id]);
+    await tx.run('UPDATE password_resets SET used=1 WHERE id=?', [resetRow.id]);
+    await tx.run('DELETE FROM sessions WHERE sess LIKE ?', [`%"userId":"${user.id}"%`]);
+    await db.logAudit(user.id, user.username, 'PASSWORD_RESET_SUCCESS', user.id, 'Password reset via verification code', tx);
+  });
+
+  res.json({ message: 'Password reset successfully. You can now log in.' });
 }));
 
 /* ---------- POST /api/auth/logout ---------- */

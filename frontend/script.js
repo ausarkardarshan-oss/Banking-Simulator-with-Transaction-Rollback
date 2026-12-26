@@ -251,27 +251,150 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ============================================================
-     AUTHENTICATION
+     AUTHENTICATION & INTERACTIVE LOGIN
   ============================================================ */
   function showAuthError(id, msg) {
     const el = $(id);
     el.textContent = msg;
     el.classList.add('show');
+    const card = $('#authCard');
+    if (card) {
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+    }
   }
   function hideAuthError(id) { $(id).classList.remove('show'); }
 
-  // Tab switching
-  $('#tabLogin').addEventListener('click', () => {
-    $('#tabLogin').classList.add('active');
-    $('#tabRegister').classList.remove('active');
-    $('#loginForm').classList.add('active');
-    $('#registerForm').classList.remove('active');
+  function setAuthMode(mode) {
+    const tabs = $('#authTabs');
+    $('#tabLogin').classList.toggle('active', mode === 'login');
+    $('#tabRegister').classList.toggle('active', mode === 'register');
+    $('#loginForm').classList.toggle('active', mode === 'login');
+    $('#registerForm').classList.toggle('active', mode === 'register');
+    $('#forgotForm').classList.toggle('active', mode === 'forgot');
+    if (tabs) tabs.style.display = mode === 'forgot' ? 'none' : 'flex';
+
+    hideAuthError('#loginError');
+    hideAuthError('#registerError');
+    hideAuthError('#forgotError');
+
+    if (mode === 'login') {
+      $('#authTitle').textContent = 'Welcome back';
+      $('#authSubtitle').textContent = 'Sign in to access your Vaultrix ledger.';
+    } else if (mode === 'register') {
+      $('#authTitle').textContent = 'Create your workspace';
+      $('#authSubtitle').textContent = 'Launch your isolated banking ledger in seconds.';
+    } else {
+      $('#authTitle').textContent = 'Reset your password';
+      $('#authSubtitle').textContent = 'Verify your username and email to set a new password.';
+    }
+  }
+
+  $('#tabLogin').addEventListener('click', () => setAuthMode('login'));
+  $('#tabRegister').addEventListener('click', () => setAuthMode('register'));
+  $('#openForgotBtn')?.addEventListener('click', () => {
+    $('#forgotStep1').classList.add('active');
+    $('#forgotStep2').classList.remove('active');
+    $('#forgotCodeBanner').style.display = 'none';
+    const currentId = $('#loginId').value.trim();
+    if (currentId && !currentId.includes('@')) $('#forgotUsername').value = currentId;
+    if (currentId && currentId.includes('@')) $('#forgotEmail').value = currentId;
+    setAuthMode('forgot');
   });
-  $('#tabRegister').addEventListener('click', () => {
-    $('#tabRegister').classList.add('active');
-    $('#tabLogin').classList.remove('active');
-    $('#registerForm').classList.add('active');
-    $('#loginForm').classList.remove('active');
+  $('#backToLoginBtn')?.addEventListener('click', () => setAuthMode('login'));
+
+  // Show/hide password toggles across auth forms
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('.pw-toggle');
+    if (!btn) return;
+    const input = document.getElementById(btn.dataset.target);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const icon = btn.querySelector('i');
+    if (icon) icon.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+  });
+
+  // Live password strength meters
+  function bindStrengthMeter(inputSel, meterSel) {
+    const input = $(inputSel);
+    const meter = $(meterSel);
+    if (!input || !meter) return;
+    const bar = meter.querySelector('.pw-strength-bar span');
+    const label = meter.querySelector('.pw-strength-label');
+
+    input.addEventListener('input', () => {
+      const val = input.value;
+      if (!val) {
+        bar.style.width = '0%';
+        label.textContent = 'Password strength';
+        label.style.color = 'var(--muted)';
+        return;
+      }
+      let score = 0;
+      if (val.length >= 6) score++;
+      if (val.length >= 10) score++;
+      if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
+      if (/[0-9]/.test(val) && /[^A-Za-z0-9]/.test(val)) score++;
+      const levels = [
+        { w: '25%', c: 'var(--danger)', t: 'Weak' },
+        { w: '50%', c: 'var(--warn)', t: 'Fair' },
+        { w: '75%', c: 'var(--blue)', t: 'Good' },
+        { w: '100%', c: 'var(--success)', t: 'Strong' },
+      ];
+      const lvl = levels[Math.max(0, Math.min(3, score - 1))];
+      bar.style.width = lvl.w;
+      bar.style.background = lvl.c;
+      label.textContent = lvl.t;
+      label.style.color = lvl.c;
+    });
+  }
+  bindStrengthMeter('#regPassword', '#regStrength');
+  bindStrengthMeter('#resetNewPassword', '#resetStrength');
+
+  // Clear inline field error as user types
+  $$('.auth-form input').forEach(inp => {
+    inp.addEventListener('input', () => {
+      inp.closest('.field')?.classList.remove('show-error');
+    });
+  });
+
+  // Interactive Rollback Preview card on left showcase
+  let previewRolledBack = false;
+  $('#previewUndoBtn')?.addEventListener('click', () => {
+    previewRolledBack = !previewRolledBack;
+    const btn = $('#previewUndoBtn');
+    const badge = $('#previewStatusBadge');
+    $('#previewFromBal').textContent = previewRolledBack ? '₹50,000' : '₹40,000';
+    $('#previewToBal').textContent   = previewRolledBack ? '₹15,000' : '₹25,000';
+    badge.textContent = previewRolledBack ? 'Rolled Back' : 'Success';
+    badge.className = `preview-status ${previewRolledBack ? 'is-rolled' : 'is-success'}`;
+    btn.classList.toggle('is-rolled', previewRolledBack);
+    btn.querySelector('span').textContent = previewRolledBack ? 'Replay Transfer' : 'Try Rollback Undo';
+  });
+
+  // Subtle 3D tilt on preview card
+  const previewCard = $('#authPreviewCard');
+  if (previewCard) {
+    previewCard.addEventListener('mousemove', e => {
+      const r = previewCard.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width - 0.5) * 8;
+      const y = ((e.clientY - r.top) / r.height - 0.5) * -8;
+      previewCard.style.transform = `perspective(700px) rotateX(${y}deg) rotateY(${x}deg)`;
+    });
+    previewCard.addEventListener('mouseleave', () => {
+      previewCard.style.transform = '';
+    });
+  }
+
+  // Interactive Feature Pills
+  $$('.feature-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      $$('.feature-pill').forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      if ($('#featurePillDesc')) $('#featurePillDesc').textContent = pill.dataset.desc || '';
+    });
   });
 
   // Login
@@ -287,6 +410,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const { user } = await API.post('/api/auth/login', {
         identifier: $('#loginId').value,
         password: $('#loginPassword').value,
+        rememberMe: Boolean($('#loginRemember')?.checked),
       });
       await logIn(user);
     } catch (err) {
@@ -323,6 +447,111 @@ document.addEventListener('DOMContentLoaded', () => {
       await logIn(user);
     } catch (err) {
       showAuthError('#registerError', err.message);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  // Forgot Password (2-step)
+  let forgotTimer = null;
+  function startResetCountdown(seconds) {
+    clearInterval(forgotTimer);
+    let rem = seconds;
+    const render = () => {
+      const m = String(Math.floor(rem / 60)).padStart(2, '0');
+      const s = String(rem % 60).padStart(2, '0');
+      if ($('#forgotCountdown')) $('#forgotCountdown').textContent = `${m}:${s}`;
+    };
+    render();
+    forgotTimer = setInterval(() => {
+      rem = Math.max(0, rem - 1);
+      render();
+      if (rem === 0) clearInterval(forgotTimer);
+    }, 1000);
+  }
+
+  async function requestResetCode(btn) {
+    hideAuthError('#forgotError');
+    const usernameEl = $('#forgotUsername');
+    const emailEl = $('#forgotEmail');
+    let ok = true;
+    [usernameEl, emailEl].forEach(el => {
+      const valid = el.checkValidity() && el.value.trim() !== '';
+      el.closest('.field').classList.toggle('show-error', !valid);
+      if (!valid) ok = false;
+    });
+    if (!ok) return;
+
+    setLoading(btn, true);
+    try {
+      const res = await API.post('/api/auth/forgot-password', {
+        username: usernameEl.value.trim(),
+        email: emailEl.value.trim(),
+      });
+      $('#forgotStep1').classList.remove('active');
+      $('#forgotStep2').classList.add('active');
+      if (res.resetCode) {
+        $('#forgotCodeDisplay').textContent = res.resetCode;
+        $('#forgotCodeBanner').style.display = 'flex';
+      }
+      startResetCountdown((res.expiresInMinutes || 15) * 60);
+      toast('success', 'Code generated', res.message);
+    } catch (err) {
+      showAuthError('#forgotError', err.message);
+    } finally {
+      setLoading(btn, false);
+    }
+  }
+
+  $('#forgotRequestBtn')?.addEventListener('click', () => requestResetCode($('#forgotRequestBtn')));
+  $('#forgotResendBtn')?.addEventListener('click', () => requestResetCode($('#forgotResendBtn')));
+  $('#fillResetCodeBtn')?.addEventListener('click', () => {
+    $('#resetCode').value = $('#forgotCodeDisplay').textContent.trim();
+    $('#resetCode').closest('.field').classList.remove('show-error');
+    $('#resetNewPassword').focus();
+  });
+
+  $('#forgotForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    hideAuthError('#forgotError');
+    if (!$('#forgotStep2').classList.contains('active')) {
+      requestResetCode($('#forgotRequestBtn'));
+      return;
+    }
+
+    let ok = true;
+    $$('#forgotStep2 input[required]').forEach(el => {
+      const valid = el.checkValidity() && el.value.trim() !== '';
+      el.closest('.field').classList.toggle('show-error', !valid);
+      if (!valid) ok = false;
+    });
+    if (!ok) return;
+
+    if ($('#resetNewPassword').value !== $('#resetConfirmPassword').value) {
+      $('#resetConfirmPassword').closest('.field').classList.add('show-error');
+      $('#resetConfirmError').textContent = 'Passwords must match.';
+      return;
+    }
+
+    const btn = $('#forgotResetBtn');
+    setLoading(btn, true);
+    try {
+      const res = await API.post('/api/auth/reset-password', {
+        username: $('#forgotUsername').value.trim(),
+        email: $('#forgotEmail').value.trim(),
+        code: $('#resetCode').value.trim(),
+        newPassword: $('#resetNewPassword').value,
+      });
+      clearInterval(forgotTimer);
+      toast('success', 'Password reset', res.message);
+      const resetUser = $('#forgotUsername').value.trim();
+      $('#forgotForm').reset();
+      $('#loginId').value = resetUser;
+      $('#loginPassword').value = '';
+      setAuthMode('login');
+      $('#loginPassword').focus();
+    } catch (err) {
+      showAuthError('#forgotError', err.message);
     } finally {
       setLoading(btn, false);
     }
@@ -1180,11 +1409,20 @@ document.addEventListener('DOMContentLoaded', () => {
   ============================================================ */
   function setDark(on) {
     document.body.classList.toggle('dark', on);
-    $('#darkModeSwitch').checked = on;
-    $('#themeToggleTop i').className = on ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+    if ($('#darkModeSwitch')) $('#darkModeSwitch').checked = on;
+    if ($('#themeToggleTop i')) $('#themeToggleTop i').className = on ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+    if ($('#authThemeToggle i')) $('#authThemeToggle i').className = on ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
   }
   $('#themeToggleTop').addEventListener('click', () => setDark(!document.body.classList.contains('dark')));
+  $('#authThemeToggle')?.addEventListener('click', () => setDark(!document.body.classList.contains('dark')));
   $('#darkModeSwitch').addEventListener('change', e => setDark(e.target.checked));
+
+  // Close open modals with Escape key
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    $('#rollbackModal')?.classList.remove('show');
+    $('#passwordModal')?.classList.remove('show');
+  });
 
   $$('.theme-dot').forEach(dot => dot.addEventListener('click', () => {
     document.body.setAttribute('data-theme', dot.dataset.theme);

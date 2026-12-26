@@ -154,6 +154,16 @@ async function initDb() {
       details    TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now','localtime'))
     );
+
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id         TEXT PRIMARY KEY,
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash  TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      used       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
   `);
 
   await ensureColumn('users', 'role', "TEXT NOT NULL DEFAULT 'user'");
@@ -176,8 +186,9 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_accounts_user_id      ON accounts(user_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_user_id  ON transactions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expired_at   ON sessions(expired_at);
-    CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id    ON audit_logs(user_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id      ON audit_logs(user_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at   ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_password_resets_user_id ON password_resets(user_id);
   `);
 }
 
